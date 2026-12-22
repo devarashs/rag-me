@@ -1,8 +1,18 @@
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
-from rag_me.embeddings import EMBEDDING_DIMENSIONS, EmbeddingError, GeminiEmbedder
+from rag_me.embeddings import (
+    EMBEDDING_DIMENSIONS,
+    GEMINI_REQUEST_ERRORS,
+    EmbeddingError,
+    GeminiEmbedder,
+    create_gemini_client,
+)
 
 
 class FakeModels:
@@ -104,3 +114,71 @@ def test_wrong_vector_size_is_an_error() -> None:
 def test_batch_size_below_one_is_rejected() -> None:
     with pytest.raises(ValueError, match="batch_size"):
         make_embedder(FakeModels(), batch_size=0)
+
+
+# --- create_gemini_client, against a local stand-in for the Gemini API --------------
+
+
+class LocalGemini:
+    """An HTTP server that answers every request with 503, or hangs until closed."""
+
+    def __init__(self, *, hang: bool) -> None:
+        self.request_count = 0
+        self._closing = threading.Event()
+        local = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                local.request_count += 1
+                if hang:
+                    local._closing.wait(timeout=10)
+                    return
+                self.send_response(503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args) -> None:
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self._server.server_port}"
+
+    def close(self) -> None:
+        self._closing.set()
+        self._server.shutdown()
+        self._server.server_close()
+
+
+@pytest.fixture
+def local_gemini(request, monkeypatch) -> Iterator[LocalGemini]:
+    server = LocalGemini(hang=request.param)
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", server.url)
+    yield server
+    server.close()
+
+
+def embed_with(client) -> None:
+    GeminiEmbedder(client, "gemini-embedding-2", 1).embed_query("Does Arash know Go?")
+
+
+@pytest.mark.parametrize("local_gemini", [True], indirect=True)
+def test_a_hanging_request_times_out(local_gemini: LocalGemini) -> None:
+    client = create_gemini_client("fake-key", timeout_seconds=0.2, attempts=1)
+
+    with pytest.raises(httpx.TimeoutException) as caught:
+        embed_with(client)
+
+    assert isinstance(caught.value, GEMINI_REQUEST_ERRORS)
+    assert local_gemini.request_count == 1
+
+
+@pytest.mark.parametrize("local_gemini", [False], indirect=True)
+def test_server_errors_are_retried_up_to_the_attempt_limit(local_gemini: LocalGemini) -> None:
+    client = create_gemini_client("fake-key", timeout_seconds=5, attempts=2)
+
+    with pytest.raises(GEMINI_REQUEST_ERRORS):
+        embed_with(client)
+
+    assert local_gemini.request_count == 2

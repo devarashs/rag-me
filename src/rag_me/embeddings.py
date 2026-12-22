@@ -17,7 +17,9 @@ API and both silent when gotten wrong:
 from collections.abc import Sequence
 from typing import Protocol
 
+import httpx
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 
 # Stored vectors are vector(768) in the database (see migrations/). 768 is one of
@@ -25,9 +27,16 @@ from google.genai import types
 # already normalised. Changing this needs a migration and a full re-ingest.
 EMBEDDING_DIMENSIONS = 768
 
-# Attempts per request including the first. The SDK retries 429 and 5xx with
-# exponential backoff, which is what the free tier's per-minute limit needs.
-_REQUEST_ATTEMPTS = 5
+# Every way a Gemini request fails: an error status from the API, or no usable
+# response at all (timeout, refused or dropped connection). The SDK passes the
+# second kind through as httpx exceptions, which are not `APIError`s.
+GEMINI_REQUEST_ERRORS = (genai_errors.APIError, httpx.HTTPError)
+
+# For ingest and evaluation, where finishing matters more than speed. Attempts
+# include the first: the SDK retries timeouts, 429 and 5xx with exponential
+# backoff, which is what the free tier's per-minute limit needs.
+_BATCH_TIMEOUT_SECONDS = 120.0
+_BATCH_ATTEMPTS = 5
 
 
 class EmbeddingError(Exception):
@@ -113,11 +122,25 @@ class GeminiEmbedder:
         return vectors
 
 
-def create_gemini_client(api_key: str) -> genai.Client:
-    """Build a Gemini client that retries rate-limit and server errors."""
+def create_gemini_client(
+    api_key: str,
+    *,
+    timeout_seconds: float = _BATCH_TIMEOUT_SECONDS,
+    attempts: int = _BATCH_ATTEMPTS,
+) -> genai.Client:
+    """Build a Gemini client that retries timeouts, rate limits and server errors.
+
+    Args:
+        api_key: Google AI Studio key.
+        timeout_seconds: Longest wait to connect or for the next bytes, per
+            attempt. The SDK also sends it to Gemini as the deadline for the
+            whole response. Without one, a stalled request would hang forever.
+        attempts: Tries per request, including the first.
+    """
     return genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(
-            retry_options=types.HttpRetryOptions(attempts=_REQUEST_ATTEMPTS),
+            timeout=round(timeout_seconds * 1000),  # the SDK takes milliseconds
+            retry_options=types.HttpRetryOptions(attempts=attempts),
         ),
     )

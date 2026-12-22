@@ -1,22 +1,28 @@
 import json
+import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
+import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
 
-from rag_me.answering import MAX_QUESTION_LENGTH, no_answer_message
+from rag_me.answering import MAX_QUESTION_LENGTH, AnswerStream, no_answer_message
 from rag_me.api import (
     MAX_RAW_QUESTION_LENGTH,
     AnsweringOptions,
     ApiDependencies,
     create_app,
+    stream_answer_events,
 )
+from rag_me.generation import GeminiGenerator
 from rag_me.rate_limit import ALLOWED, RateLimitDecision
 from tests.fakes import FakeEmbedder
 from tests.test_answering import FakeGenerator, FakeSearcher, retrieved
+from tests.test_generation import FakeModels
 
 CONTACT_EMAIL = "me@example.test"
 NOW = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)
@@ -39,8 +45,12 @@ class FailingGenerator(FakeGenerator):
 
 
 class FailingEmbedder(FakeEmbedder):
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self._error = error
+
     def embed_query(self, question: str) -> list[float]:
-        raise genai_errors.ServerError(503, {"error": {"message": "overloaded"}})
+        raise self._error
 
 
 def make_client(
@@ -186,8 +196,8 @@ def test_non_json_body_is_a_422_problem() -> None:
     assert_problem(response, 422, "Invalid request")
 
 
-@pytest.mark.parametrize("question", ["   \n\t ", "x" * (MAX_QUESTION_LENGTH + 1)])
-def test_blank_or_too_long_question_is_rejected_before_rate_limiting(question: str) -> None:
+@pytest.mark.parametrize("question", ["   \n\t ", "x" * (MAX_QUESTION_LENGTH + 1), "Go\x00?"])
+def test_unusable_question_is_rejected_before_rate_limiting(question: str) -> None:
     rate_limiter = FakeRateLimiter()
 
     response = ask(make_client(rate_limiter=rate_limiter), question)
@@ -251,8 +261,18 @@ def test_configured_proxy_header_supplies_the_client_ip(
 # --- dependency failures ----------------------------------------------------------
 
 
-def test_embedding_failure_before_streaming_is_a_503_problem() -> None:
-    response = ask(make_client(embedder=FailingEmbedder()))
+@pytest.mark.parametrize(
+    "error",
+    [
+        genai_errors.ServerError(503, {"error": {"message": "overloaded"}}),
+        httpx.ReadTimeout("overloaded"),
+        httpx.ConnectError("overloaded"),
+        httpx.RemoteProtocolError("overloaded"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+def test_embedding_failure_before_streaming_is_a_503_problem(error: Exception) -> None:
+    response = ask(make_client(embedder=FailingEmbedder(error)))
 
     body = assert_problem(response, 503, "Temporarily unavailable")
     assert "overloaded" not in body["detail"]
@@ -276,6 +296,56 @@ def test_generation_failure_mid_stream_ends_with_an_error_event() -> None:
     assert response.status_code == 200
     assert [name for name, _ in events] == ["sources", "delta", "error"]
     assert events[-1][1] == {"detail": "The answer could not be completed. Please try again."}
+
+
+def test_empty_model_answer_ends_with_an_error_event_not_done() -> None:
+    generator = GeminiGenerator(SimpleNamespace(models=FakeModels([])), "gemini-test")
+
+    events = parse_sse(ask(make_client(generator=generator)).text)
+
+    assert [name for name, _ in events] == ["sources", "error"]
+
+
+# --- request log ------------------------------------------------------------------
+
+
+def logged_answer(caplog, **client_options) -> dict:
+    with caplog.at_level(logging.INFO, logger="rag_me.api"):
+        ask(make_client(**client_options))
+    [record] = [r for r in caplog.records if r.levelno == logging.INFO]
+    return json.loads(record.message)
+
+
+def test_log_records_the_best_similarity_not_the_first_result(caplog) -> None:
+    searcher = FakeSearcher([retrieved("a.md#x", 0.7), retrieved("b.md#y", 0.9)])
+
+    record = logged_answer(caplog, searcher=searcher)
+
+    assert record["top_similarity"] == 0.9
+    assert record["outcome"] == "completed"
+
+
+def test_log_records_the_similarity_the_gate_refused(caplog) -> None:
+    record = logged_answer(caplog, searcher=FakeSearcher([retrieved("a.md#x", 0.3)]))
+
+    assert record["grounded"] is False
+    assert record["top_similarity"] == 0.3
+
+
+def test_log_tells_a_failed_stream_from_a_completed_one(caplog) -> None:
+    assert logged_answer(caplog, generator=FailingGenerator())["outcome"] == "failed"
+
+
+def test_abandoned_stream_is_logged_as_such() -> None:
+    answer = AnswerStream([], iter(["one", "two"]), is_grounded=True, top_similarity=0.9)
+    outcomes: list[str] = []
+    events = stream_answer_events(answer, on_finish=outcomes.append)
+    next(events)  # sources
+    next(events)  # first delta
+
+    events.close()  # what the server does when the visitor disconnects
+
+    assert outcomes == ["abandoned"]
 
 
 # --- health -----------------------------------------------------------------------
