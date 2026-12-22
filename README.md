@@ -184,8 +184,8 @@ event: delta     data: {"text": "Yes, Arash ..."}          (repeated)
 event: done      data: {"grounded": true, "cited": [1, 3]}
 ```
 
-If generation fails after streaming has started, an `error` event replaces
-`done`. Errors before streaming are
+If generation fails after streaming has started, or the model returns no text or
+stops early, an `error` event replaces `done`. Errors before streaming are
 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details: `422` for an
 invalid question, `429` with `Retry-After` when rate limited, `503` when a
 dependency is down. `GET /api/health` checks that the app is running.
