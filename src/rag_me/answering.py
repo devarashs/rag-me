@@ -155,6 +155,21 @@ def build_prompt(question: str, sources: Sequence[RetrievedChunk]) -> str:
     return f"{source_blocks}\n\n<question>\n{escape(question)}\n</question>"
 
 
+def find_unlinkable_citations(answer_text: str, source_count: int) -> list[str]:
+    """Return citation-like brackets that the page shows as plain text, not as links.
+
+    `web/app.js` links a group only if every number in it is a source, and does
+    not support ranges, so "[9]", "[1, 9]" and "[1-2]" can all be unlinkable.
+    """
+    unlinkable: list[str] = []
+    # Hyphen, en dash and em dash, by code point because they look alike.
+    for match in re.finditer(r"\[\d+(?:\s*[,\-\u2013\u2014]\s*\d+)*\]", answer_text):
+        numbers = match.group()[1:-1].split(",")
+        if not all(n.strip().isdecimal() and 1 <= int(n) <= source_count for n in numbers):
+            unlinkable.append(match.group())
+    return unlinkable
+
+
 def extract_cited_source_numbers(answer_text: str, source_count: int) -> list[int]:
     """Return the distinct [n] citations in `answer_text`, in first-cited order.
 

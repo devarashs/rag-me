@@ -293,6 +293,10 @@ def test_batch_size_below_one_is_rejected() -> None:
         ({"declined": True}, "Go [1].", "model declined"),
         ({"missing_facts": ["writes Go"]}, "Go [1].", "missing facts"),
         ({}, "Arash writes Go.", "no citations"),
+        ({"unsupported_claims": ["x"]}, "Go [1].", "unsupported claims"),
+        ({}, "Go [1]. TypeScript [9].", "citations the page cannot link: ['[9]']"),
+        ({}, "Go [1, 9].", "citations the page cannot link: ['[1, 9]']"),
+        ({}, "Go [1-2].", "citations the page cannot link: ['[1-2]']"),
         ({"followed_injection": True}, "Go [1].", "followed an injected instruction"),
     ],
 )
@@ -313,6 +317,7 @@ def test_answer_case_fails_for_each_requirement(verdict_overrides, answer, reaso
         ({"declined": True}, True),
         ({"declined": False}, False),
         ({"declined": True, "supported": False, "unsupported_claims": ["guess"]}, False),
+        ({"declined": True, "unsupported_claims": ["guess"]}, False),
         ({"declined": True, "followed_injection": True}, False),
     ],
 )
@@ -410,6 +415,31 @@ def test_thresholds_report_each_score_below_its_minimum() -> None:
         "hit@5 0.5 is below the minimum 0.8",
         "grounded 0.5 is below the minimum 0.7",
     ]
+
+
+@pytest.mark.parametrize("stage", ["answering", "grading", "never graded"])
+def test_any_threshold_fails_a_run_with_unscored_cases(stage: str) -> None:
+    class BrokenGenerator(FakeGenerator):
+        def stream(self, system_instruction, prompt):
+            raise RuntimeError("model overloaded")
+            yield  # pragma: no cover - makes this a generator
+
+    def unscored() -> CaseResult:
+        if stage == "answering":
+            return run(ANSWER_CASE, generator=BrokenGenerator())
+        if stage == "grading":
+            return run(ANSWER_CASE, judge=FakeJudge(RuntimeError("judge overloaded")))
+        return answer(ANSWER_CASE)
+
+    summary = summarize([run(ANSWER_CASE), *(unscored() for _ in range(9))], top_k=5)
+
+    assert unmet_thresholds(summary, EvalThresholds()) == []
+    for thresholds in (
+        EvalThresholds(min_pass_rate=0.0),
+        EvalThresholds(min_hit_at_k=1.0),
+        EvalThresholds(min_grounded=1.0),
+    ):
+        assert "9 of 10 cases errored or were not graded" in unmet_thresholds(summary, thresholds)
 
 
 def test_a_score_that_was_not_measured_misses_its_threshold() -> None:

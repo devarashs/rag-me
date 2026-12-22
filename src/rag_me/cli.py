@@ -9,7 +9,8 @@ Commands:
     ask           Answer a question from the stored chunks, citing sources.
     eval          Run evals/cases.toml through the pipeline, grade the answers,
                   print a report and save the full results as JSON. Exits 1 if
-                  a score is below a --min-* threshold.
+                  a --min-* threshold is given and a score is below it or a case
+                  could not be scored.
 """
 
 import argparse
