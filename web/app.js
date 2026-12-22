@@ -126,7 +126,9 @@ async function readAnswerStream(response, exchange) {
       // split across pieces, and answers are short enough for this to be cheap.
       renderAnswerText(exchange.answerText, answerText, sources);
     } else if (event === "done") {
-      const passages = new Map(data.passages.map(({ number, text }) => [number, text]));
+      // An older API version, still live during a deploy, sends no passages: the
+      // answer must then show as before, with citations that do not open.
+      const passages = new Map((data.passages ?? []).map(({ number, text }) => [number, text]));
       // Citations become buttons only now: earlier re-renders would drop their focus.
       renderAnswerText(exchange.answerText, answerText, sources, passages);
       showCitedSources(exchange, sources, data.cited, passages);
@@ -274,7 +276,8 @@ function showCitedSources(exchange, sources, citedNumbers, passages) {
 
 function createSourceCard(source, passage) {
   const item = document.createElement("li");
-  const card = createPassageButton(source, passage);
+  const card =
+    passage === undefined ? document.createElement("div") : createPassageButton(source, passage);
   card.className = "source";
 
   const number = document.createElement("span");
