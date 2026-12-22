@@ -38,7 +38,8 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg17-trixie
+        # 0.8.7-pg17-trixie, pinned because tags can be moved.
+        image: pgvector/pgvector@sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: rag_me_test

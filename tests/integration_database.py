@@ -79,7 +79,7 @@ def assert_not_application_database(connection: psycopg.Connection) -> None:
             )
 
 
-def _database_identity(database_url: str, variable_name: str) -> tuple[str, str, str]:
+def _database_identity(database_url: str, variable_name: str) -> tuple[str, int, str]:
     """(host, port, database name), ignoring credentials, options and Neon's pooler suffix."""
     try:
         parameters = conninfo_to_dict(database_url)
@@ -87,12 +87,17 @@ def _database_identity(database_url: str, variable_name: str) -> tuple[str, str,
         # Not re-raised: the parser's own message can echo parts of the URL.
         parameters = {}
     host = str(parameters.get("host") or "").lower().rstrip(".")
+    port = str(parameters.get("port") or "5432")
     database_name = str(parameters.get("dbname") or "")
-    if not host or not database_name:
+    # Several hosts, or a `hostaddr` overriding the host, would connect somewhere
+    # this comparison does not see.
+    is_ambiguous = "," in host or "hostaddr" in parameters or not port.isdecimal()
+    if not host or not database_name or is_ambiguous:
         raise UnsafeTestDatabaseError(
-            f"Refusing to run: {variable_name} must be a Postgres URL that names a host and "
-            "a database, so the test and application databases can be told apart."
+            f"Refusing to run: {variable_name} must be a Postgres URL that names one host, one "
+            "port and a database, without hostaddr, so the test and application databases can "
+            "be told apart."
         )
     if host in _LOCAL_HOSTS:
         host = "localhost"
-    return host.replace("-pooler.", ".", 1), str(parameters.get("port") or "5432"), database_name
+    return host.replace("-pooler.", ".", 1), int(port), database_name
