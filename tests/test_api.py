@@ -49,7 +49,6 @@ def make_client(
     generator=None,
     embedder=None,
     rate_limiter=None,
-    check_database=lambda: None,
     client_ip_header=None,
 ) -> TestClient:
     dependencies = ApiDependencies(
@@ -57,7 +56,6 @@ def make_client(
         generator=generator or FakeGenerator(),
         searcher=searcher or FakeSearcher([retrieved("a.md#go", 0.9), retrieved("b.md#ts", 0.8)]),
         rate_limiter=rate_limiter or FakeRateLimiter(),
-        check_database=check_database,
         answering=AnsweringOptions(top_k=5, min_similarity=0.62, contact_email=CONTACT_EMAIL),
         client_ip_header=client_ip_header,
         clock=lambda: NOW,
@@ -205,7 +203,11 @@ def test_get_is_not_allowed_on_ask() -> None:
 
 @pytest.mark.parametrize(
     ("scope", "detail_fragment"),
-    [("visitor", "wait a few minutes"), ("global", "daily question limit")],
+    [
+        ("visitor", "wait a few minutes"),
+        ("visitor_day", "You have reached today's question limit"),
+        ("global", "daily question limit"),
+    ],
 )
 def test_rate_limited_request_is_a_429_with_retry_after(scope: str, detail_fragment: str) -> None:
     generator = FakeGenerator()
@@ -281,15 +283,12 @@ def test_generation_failure_mid_stream_ends_with_an_error_event() -> None:
 # --- health -----------------------------------------------------------------------
 
 
-def test_health_is_ok_when_database_answers() -> None:
-    response = make_client().get("/api/health")
+def test_health_answers_without_touching_any_dependency() -> None:
+    limiter = FakeRateLimiter()
+
+    response = make_client(rate_limiter=limiter).get("/api/health")
+
+    assert limiter.calls == []
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-
-
-def test_health_is_503_when_database_is_down() -> None:
-    def broken_check() -> None:
-        raise psycopg.OperationalError("down")
-
-    assert_problem(make_client(check_database=broken_check).get("/api/health"), 503, "Unhealthy")

@@ -1,4 +1,4 @@
-"""Public HTTP API: `POST /api/ask` streams an answer, `GET /api/health` checks readiness.
+"""Public HTTP API: `POST /api/ask` streams an answer, `GET /api/health` checks liveness.
 
 Response formats:
 
@@ -89,7 +89,6 @@ class ApiDependencies:
         generator: Writes answers.
         searcher: Vector search. Must borrow a database connection per call.
         rate_limiter: Must borrow a database connection per call.
-        check_database: Raises if the database is unreachable.
         answering: Retrieval and prompt options.
         client_ip_header: Trusted proxy header with the client IP, or None.
         clock: Current time, timezone-aware.
@@ -99,7 +98,6 @@ class ApiDependencies:
     generator: Generator
     searcher: ChunkSearcher
     rate_limiter: RateLimiter
-    check_database: Callable[[], None]
     answering: AnsweringOptions
     client_ip_header: str | None
     clock: Callable[[], datetime]
@@ -183,11 +181,7 @@ def create_app(dependencies: ApiDependencies, lifespan: Any = None) -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        try:
-            dependencies.check_database()
-        except psycopg.Error:
-            logger.exception("health check failed")
-            return problem_response(503, "Unhealthy", "The database is unreachable.")
+        # Liveness only: it says the function runs, and leaves the database asleep.
         return {"status": "ok"}
 
     return app
@@ -223,10 +217,10 @@ def create_production_app() -> FastAPI:
             visitor_policy=RateLimitPolicy(
                 settings.visitor_rate_limit_requests, settings.visitor_rate_limit_window_seconds
             ),
+            visitor_daily_cap=settings.visitor_daily_question_cap,
             global_policy=RateLimitPolicy(settings.daily_question_cap, SECONDS_PER_DAY),
             hash_key=settings.rate_limit_hash_key.get_secret_value().encode("utf-8"),
         ),
-        check_database=lambda: check_pool(pool),
         answering=AnsweringOptions(
             top_k=settings.retrieval_top_k,
             min_similarity=settings.min_similarity,
@@ -267,11 +261,6 @@ class PooledRateLimiter:
             return PostgresRateLimiter(connection, **self._limiter_options).check_and_count(
                 client_ip, now
             )
-
-
-def check_pool(pool: ConnectionPool) -> None:
-    with pool.connection() as connection:
-        connection.execute("SELECT 1")
 
 
 # --- helpers ---------------------------------------------------------------------
@@ -356,6 +345,8 @@ def problem_response(
 def rate_limited_response(decision: RateLimitDecision) -> JSONResponse:
     if decision.exceeded_scope == "global":
         detail = "The bot has reached its daily question limit. Please try again tomorrow."
+    elif decision.exceeded_scope == "visitor_day":
+        detail = "You have reached today's question limit. Please try again tomorrow."
     else:
         detail = "Too many questions. Please wait a few minutes and try again."
     return problem_response(

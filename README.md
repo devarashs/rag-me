@@ -143,6 +143,7 @@ Set in `.env` locally or as environment variables in production. See
 | `RETRIEVAL_TOP_K` | | `5` |
 | `HYBRID_SEARCH` | | `true` (`false` = vector only, for comparison) |
 | `VISITOR_RATE_LIMIT_REQUESTS` / `_WINDOW_SECONDS` | | 10 per 600 s |
+| `VISITOR_DAILY_QUESTION_CAP` | | `20` |
 | `DAILY_QUESTION_CAP` | | `200` |
 
 ### Tests
@@ -177,15 +178,15 @@ If generation fails after streaming has started, an `error` event replaces
 `done`. Errors before streaming are
 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details: `422` for an
 invalid question, `429` with `Retry-After` when rate limited, `503` when a
-dependency is down. `GET /api/health` checks that the database is reachable.
+dependency is down. `GET /api/health` checks that the app is running.
 
 ## Security and privacy
 
 - **Rate limits** stop one visitor from spending the free model quota for
-  everyone: 10 questions per visitor per 10 minutes and 200 per day overall,
-  counted atomically in Postgres.
+  everyone: 10 questions per visitor per 10 minutes, 20 per visitor per day and
+  200 per day overall, counted atomically in Postgres.
 - **Visitor IPs are never stored.** Rate-limit buckets are keyed by an HMAC of
-  the IP with a secret key, so stored values cannot be reversed by hashing every
+  the IP (for IPv6, its /64 network) with a secret key, so stored values cannot be reversed by hashing every
   IPv4 address.
 - **Logs** record path, status, timing and retrieval scores, never the question
   or the IP.

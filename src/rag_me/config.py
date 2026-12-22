@@ -120,6 +120,9 @@ class ApiSettings(Settings):
     visitor_rate_limit_window_seconds: int = Field(
         default=600, ge=1, le=86_400, description="Length of the per-visitor window."
     )
+    visitor_daily_question_cap: int = Field(
+        default=20, ge=1, description="Questions one visitor may ask per UTC day."
+    )
     daily_question_cap: int = Field(
         # Each question spends one embedding and one generation request. Keep this
         # under the Gemini free-tier daily limits shown in AI Studio.
