@@ -93,7 +93,8 @@ def answer_question(
     )
 
     # The best similarity, not the first result's: hybrid search ranks by fused
-    # keyword and vector rank, so the most similar section need not come first.
+    # keyword and vector rank, so the most similar section need not come first. The
+    # searcher always returns it, so this is the best similarity in the corpus.
     if not retrieved or max(source.similarity for source in retrieved) < min_similarity:
         return AnswerStream(
             sources=[],

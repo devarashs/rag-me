@@ -1,11 +1,13 @@
 import psycopg
 import pytest
 
+from rag_me.answering import answer_question
 from rag_me.chunking import Chunk
 from rag_me.embeddings import EMBEDDING_DIMENSIONS
 from rag_me.ingest import run_ingest
 from rag_me.store import EmbeddedChunk, PostgresChunkStore
 from tests.fakes import FakeEmbedder
+from tests.test_answering import FakeGenerator
 
 pytestmark = pytest.mark.integration
 
@@ -307,3 +309,82 @@ def test_hybrid_results_are_unique_and_capped(corpus_with_one_rare_term) -> None
     chunk_ids = [r.chunk.chunk_id for r in results]
     assert len(chunk_ids) == 4
     assert len(set(chunk_ids)) == 4
+
+
+@pytest.fixture
+def corpus_that_crowds_out_the_best_match(migrated_schema_connection) -> psycopg.Connection:
+    """The section closest to the question shares no word with it, while the next
+    five each contain one of its distinctive terms, so both searches find those."""
+    # Alphabetical, so ties in keyword score are broken in the same order as similarity.
+    terms = ["Electron", "Kubernetes", "Redis", "Sentry", "Twilio"]
+    rows = [
+        chunk_with("a.md#best", "The closest section in meaning.", direction(1.0, 0.0)),
+        *(
+            chunk_with(f"b.md#{term.lower()}", f"Built with {term}.", direction(1.0, 0.5 + i / 10))
+            for i, term in enumerate(terms)
+        ),
+        *(chunk_with(f"c.md#far-{i}", "Something else.", direction(0.0, 1.0)) for i in range(4)),
+    ]
+    PostgresChunkStore(migrated_schema_connection).sync(
+        rows, keep_ids=[r.chunk.chunk_id for r in rows]
+    )
+    return migrated_schema_connection
+
+
+CROWDING_QUESTION = "Sentry, Twilio, Kubernetes, Electron or Redis?"
+
+
+def test_best_vector_match_is_kept_when_five_sections_match_both_searches(
+    corpus_that_crowds_out_the_best_match,
+) -> None:
+    results = PostgresChunkStore(corpus_that_crowds_out_the_best_match).search(
+        CROWDING_QUESTION, direction(1.0, 0.0), limit=5
+    )
+
+    # It takes the last place; the four best fused results keep their order.
+    assert [r.chunk.chunk_id for r in results] == [
+        "b.md#electron",
+        "b.md#kubernetes",
+        "b.md#redis",
+        "b.md#sentry",
+        "a.md#best",
+    ]
+
+
+def test_relevance_gate_sees_the_best_similarity_in_the_corpus(
+    corpus_that_crowds_out_the_best_match,
+) -> None:
+    # Only the best match clears the gate, so losing it would refuse the question.
+    answer = answer_question(
+        CROWDING_QUESTION,
+        embedder=FixedEmbedder(direction(1.0, 0.0)),
+        searcher=PostgresChunkStore(corpus_that_crowds_out_the_best_match),
+        generator=FakeGenerator(),
+        top_k=5,
+        min_similarity=0.95,
+        contact_email="me@example.test",
+    )
+
+    assert answer.is_grounded
+    assert "a.md#best" in [source.chunk.chunk_id for source in answer.sources]
+
+
+def test_ranking_is_unchanged_when_the_best_vector_match_already_has_a_place(
+    corpus_that_crowds_out_the_best_match,
+) -> None:
+    store = PostgresChunkStore(corpus_that_crowds_out_the_best_match)
+
+    results = store.search(CROWDING_QUESTION, direction(1.0, 0.0), limit=6)
+
+    assert [r.chunk.chunk_id for r in results][-2:] == ["b.md#twilio", "a.md#best"]
+
+
+class FixedEmbedder(FakeEmbedder):
+    """Embeds every question as the same vector."""
+
+    def __init__(self, vector: list[float]) -> None:
+        super().__init__()
+        self._vector = vector
+
+    def embed_query(self, question: str) -> list[float]:
+        return self._vector
