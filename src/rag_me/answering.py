@@ -16,7 +16,8 @@ The pipeline, and why each step exists:
 """
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator as PythonGenerator
+from collections.abc import Sequence
 from dataclasses import dataclass
 from html import escape
 
@@ -57,14 +58,15 @@ class AnswerStream:
     Attributes:
         sources: The retrieved sections, in the order numbered in the prompt:
             `sources[0]` is [1]. Empty when the relevance gate refused.
-        text_pieces: The answer text, streamed. Consume it once.
+        text_pieces: The answer text, streamed. Consume it once, and close it
+            to stop early.
         is_grounded: False when the gate refused and no model was called.
         top_similarity: The best similarity found, which the gate decided on,
             also when it refused. None if nothing was retrieved.
     """
 
     sources: list[RetrievedChunk]
-    text_pieces: Iterator[str]
+    text_pieces: PythonGenerator[str]
     is_grounded: bool
     top_similarity: float | None
 
@@ -101,7 +103,7 @@ def answer_question(
     if top_similarity is None or top_similarity < min_similarity:
         return AnswerStream(
             sources=[],
-            text_pieces=iter([no_answer_message(contact_email)]),
+            text_pieces=(message for message in [no_answer_message(contact_email)]),
             is_grounded=False,
             top_similarity=top_similarity,
         )

@@ -25,18 +25,22 @@ search, never while waiting on Gemini.
 import json
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
+from collections.abc import Generator as PythonGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+import anyio
 import psycopg
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.types import Receive, Scope, Send
 
 from rag_me.answering import (
     AnswerStream,
@@ -192,7 +196,7 @@ def create_app(dependencies: ApiDependencies, lifespan: Any = None) -> FastAPI:
                 503, "Temporarily unavailable", "The service could not answer right now."
             )
 
-        return StreamingResponse(
+        return ClosingStreamingResponse(
             stream_answer_events(
                 answer,
                 on_finish=lambda outcome: log_answer(request, answer, started_at, outcome),
@@ -318,9 +322,31 @@ def resolve_client_ip(request: Request, client_ip_header: str | None) -> str:
     return "unknown"
 
 
+class ClosingStreamingResponse(StreamingResponse):
+    """A `StreamingResponse` that closes its events as soon as the response ends.
+
+    When a visitor disconnects, Starlette only drops the generator. It, and the
+    Gemini connection behind it, would stay open until garbage collection, which
+    can be as late as the next request.
+    """
+
+    def __init__(self, events: PythonGenerator[str], **options: Any) -> None:
+        super().__init__(events, **options)
+        self._events = events
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Shielded: a cancelled request must still clean up. In a thread,
+            # like the iteration itself, because closing does network I/O.
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(self._events.close)
+
+
 def stream_answer_events(
     answer: AnswerStream, on_finish: Callable[[StreamOutcome], None]
-) -> Iterator[str]:
+) -> PythonGenerator[str]:
     """Render an `AnswerStream` as Server-Sent Events (see the module docstring).
 
     `on_finish` is called once when the text ends. The outcome is "abandoned" if
@@ -343,6 +369,7 @@ def stream_answer_events(
         )
         return
     finally:
+        answer.text_pieces.close()
         on_finish(outcome)
     yield format_sse(
         "done",

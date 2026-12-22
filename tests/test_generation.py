@@ -1,9 +1,15 @@
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 from google.genai import types
 
+from rag_me.embeddings import create_gemini_client
 from rag_me.generation import GeminiGenerator, GenerationError
+
+STOP = types.FinishReason.STOP
 
 
 def piece(
@@ -22,6 +28,8 @@ def piece(
 
 
 class FakeModels:
+    """Streams `pieces`, given as text or as whole responses, exactly as listed."""
+
     def __init__(self, pieces: list[types.GenerateContentResponse | str | None]) -> None:
         self._pieces = [
             p if isinstance(p, types.GenerateContentResponse) else piece(p) for p in pieces
@@ -30,18 +38,18 @@ class FakeModels:
 
     def generate_content_stream(self, *, model, contents, config):
         self.calls.append({"model": model, "contents": contents, "config": config})
-        return iter(self._pieces)
+        return (p for p in self._pieces)
 
 
 def test_streams_text_pieces_in_order_skipping_metadata_only_pieces() -> None:
-    models = FakeModels(["Arash ", None, "", "knows Go."])
+    models = FakeModels(["Arash ", None, "", "knows Go.", piece(finish_reason=STOP)])
     generator = GeminiGenerator(SimpleNamespace(models=models), "gemini-test")
 
     assert list(generator.stream("rules", "prompt")) == ["Arash ", "knows Go."]
 
 
 def test_sends_model_prompt_and_system_instruction() -> None:
-    models = FakeModels(["ok"])
+    models = FakeModels([piece("ok", STOP)])
     generator = GeminiGenerator(SimpleNamespace(models=models), "gemini-test")
 
     list(generator.stream("the rules", "the prompt"))
@@ -59,9 +67,6 @@ def test_nothing_is_requested_until_the_stream_is_consumed() -> None:
     GeminiGenerator(SimpleNamespace(models=models), "gemini-test").stream("rules", "prompt")
 
     assert models.calls == []
-
-
-STOP = types.FinishReason.STOP
 
 
 def stream_until_error(pieces) -> tuple[list[str], str]:
@@ -98,6 +103,13 @@ def test_an_answer_without_text_is_an_error(pieces, reason: str) -> None:
     assert reason in message
 
 
+def test_text_without_any_finish_reason_is_an_incomplete_answer() -> None:
+    received, message = stream_until_error(["Arash ", "knows"])
+
+    assert received == ["Arash ", "knows"]
+    assert "incomplete answer" in message
+
+
 @pytest.mark.parametrize(
     "finish_reason", [types.FinishReason.MAX_TOKENS, types.FinishReason.RECITATION]
 )
@@ -107,3 +119,60 @@ def test_an_answer_that_stops_early_is_an_error_after_its_text(finish_reason) ->
     assert received == ["Arash ", "knows"]
     assert "incomplete answer" in message
     assert finish_reason.value in message
+
+
+def test_closing_the_answer_closes_the_gemini_response() -> None:
+    closed: list[bool] = []
+
+    def response_stream():
+        try:
+            yield piece("Arash ")
+            yield piece("knows Go.", STOP)
+        finally:
+            closed.append(True)
+
+    held_open = response_stream()  # a reference elsewhere must not keep it open
+    models = SimpleNamespace(generate_content_stream=lambda **_: held_open)
+    answer = GeminiGenerator(SimpleNamespace(models=models), "gemini-test").stream("r", "p")
+    next(answer)
+
+    answer.close()
+
+    assert closed == [True]
+
+
+def test_closing_the_answer_drops_the_connection_to_gemini(monkeypatch) -> None:
+    """With the real SDK, against a local server that never stops streaming."""
+    disconnected = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            event = {"candidates": [{"content": {"parts": [{"text": "more "}]}}]}
+            try:
+                while not disconnected.wait(timeout=0.01):
+                    self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+            except OSError:
+                disconnected.set()
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+    try:
+        client = create_gemini_client("fake-key", timeout_seconds=5, attempts=1)
+        answer = GeminiGenerator(client, "gemini-test").stream("rules", "prompt")
+        assert next(answer) == "more "
+
+        answer.close()
+
+        assert disconnected.wait(timeout=5)
+    finally:
+        disconnected.set()
+        server.shutdown()
+        server.server_close()

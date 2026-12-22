@@ -1,14 +1,17 @@
+import contextlib
 import json
 import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import anyio
 import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
+from starlette.requests import ClientDisconnect
 
 from rag_me.answering import MAX_QUESTION_LENGTH, AnswerStream, no_answer_message
 from rag_me.api import (
@@ -337,7 +340,9 @@ def test_log_tells_a_failed_stream_from_a_completed_one(caplog) -> None:
 
 
 def test_abandoned_stream_is_logged_as_such() -> None:
-    answer = AnswerStream([], iter(["one", "two"]), is_grounded=True, top_similarity=0.9)
+    answer = AnswerStream(
+        [], (text for text in ["one", "two"]), is_grounded=True, top_similarity=0.9
+    )
     outcomes: list[str] = []
     events = stream_answer_events(answer, on_finish=outcomes.append)
     next(events)  # sources
@@ -345,6 +350,80 @@ def test_abandoned_stream_is_logged_as_such() -> None:
 
     events.close()  # what the server does when the visitor disconnects
 
+    assert outcomes == ["abandoned"]
+
+
+class EndlessGenerator(FakeGenerator):
+    """Streams until closed, and records that it was."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed = False
+
+    def stream(self, system_instruction: str, prompt: str) -> Iterator[str]:
+        try:
+            while True:
+                yield "more "
+        finally:
+            self.closed = True
+
+
+@pytest.mark.parametrize("asgi_spec_version", ["2.3", "2.4"])
+def test_disconnect_closes_the_answer_before_the_request_ends(
+    asgi_spec_version: str, caplog
+) -> None:
+    """Drives the app over raw ASGI, because TestClient cannot disconnect.
+
+    Servers report a disconnect through `receive` up to version 2.3 of the ASGI
+    spec, and by raising from `send` from 2.4.
+    """
+    generator = EndlessGenerator()
+    app = make_client(generator=generator).app
+    body = json.dumps({"question": "Does Arash know Go?"}).encode()
+    closed_at_the_end: list[bool] = []
+
+    async def request_then_disconnect() -> None:
+        disconnected = anyio.Event()
+        request_sent = False
+
+        async def receive() -> dict:
+            nonlocal request_sent
+            if not request_sent:
+                request_sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict) -> None:
+            if b"event: delta" in message.get("body", b""):
+                disconnected.set()
+                if asgi_spec_version == "2.4":
+                    raise OSError("client disconnected")
+                await anyio.sleep_forever()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": asgi_spec_version},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/ask",
+            "raw_path": b"/api/ask",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [(b"content-type", b"application/json")],
+            "client": ("10.0.0.1", 50000),
+            "server": ("testserver", 80),
+        }
+        with contextlib.suppress(ClientDisconnect):
+            await app(scope, receive, send)
+        closed_at_the_end.append(generator.closed)
+
+    with caplog.at_level(logging.INFO, logger="rag_me.api"):
+        anyio.run(request_then_disconnect)
+
+    assert closed_at_the_end == [True]
+    outcomes = [json.loads(r.message)["outcome"] for r in caplog.records if r.name == "rag_me.api"]
     assert outcomes == ["abandoned"]
 
 
