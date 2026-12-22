@@ -1,4 +1,5 @@
 import json
+import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -13,6 +14,7 @@ from rag_me.api import (
     AnsweringOptions,
     ApiDependencies,
     create_app,
+    create_production_app,
 )
 from rag_me.rate_limit import ALLOWED, RateLimitDecision
 from tests.fakes import FakeEmbedder
@@ -248,6 +250,34 @@ def test_configured_proxy_header_supplies_the_client_ip(
     ask(client, headers={"x-vercel-forwarded-for": header_value})
 
     assert limiter.calls[0][0] == expected_ip
+
+
+def test_missing_proxy_header_is_logged_without_the_address(caplog) -> None:
+    client = make_client(client_ip_header="x-vercel-forwarded-for")
+
+    ask(client)
+
+    [warning] = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert "x-vercel-forwarded-for" in warning
+    assert "10.0.0.1" not in warning
+
+
+@pytest.mark.parametrize(("header", "warns"), [(None, True), ("x-vercel-forwarded-for", False)])
+def test_startup_warns_when_visitors_may_share_one_limit(
+    header: str | None, warns: bool, monkeypatch, tmp_path, caplog
+) -> None:
+    monkeypatch.chdir(tmp_path)  # no .env here
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("CLIENT_IP_HEADER", raising=False)
+    monkeypatch.setenv("GOOGLE_AI_API_KEY", "fake-key")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db.example.test/rag")
+    monkeypatch.setenv("RATE_LIMIT_HASH_KEY", "x" * 32)
+    if header:
+        monkeypatch.setenv("CLIENT_IP_HEADER", header)
+
+    create_production_app()  # opens no connection until its lifespan starts
+
+    assert any("CLIENT_IP_HEADER is not set" in r.message for r in caplog.records) is warns
 
 
 # --- dependency failures ----------------------------------------------------------

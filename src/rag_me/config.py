@@ -5,7 +5,7 @@ immediately with a message naming the variable, instead of surfacing later as an
 authentication error from a remote API.
 """
 
-from pydantic import Field, SecretStr, ValidationError, field_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -102,6 +102,11 @@ class Settings(BaseSettings):
         return value
 
 
+# Vercel sets this header itself, to the visitor's public address:
+# https://vercel.com/docs/headers/request-headers
+VERCEL_CLIENT_IP_HEADER = "x-vercel-forwarded-for"
+
+
 class ApiSettings(Settings):
     """Settings the public HTTP API needs on top of the shared ones.
 
@@ -133,8 +138,12 @@ class ApiSettings(Settings):
     client_ip_header: str | None = Field(
         default=None,
         description="Header holding the real client IP, set by a trusted proxy. On "
-        "Vercel: x-vercel-forwarded-for. Unset: use the socket peer address. Never "
-        "set this to a header clients can forge.",
+        "Vercel it defaults to x-vercel-forwarded-for. Unset elsewhere: use the socket "
+        "peer address. Never set this to a header clients can forge.",
+    )
+    vercel: str | None = Field(
+        default=None,
+        description="Set to 1 by Vercel, if the project exposes system environment variables.",
     )
 
     @field_validator("client_ip_header")
@@ -143,6 +152,14 @@ class ApiSettings(Settings):
         if value is None or not value.strip():
             return None
         return value.strip().lower()
+
+    @model_validator(mode="after")
+    def default_client_ip_header_on_vercel(self) -> "ApiSettings":
+        # Behind Vercel's proxy the socket address is not the visitor's, so
+        # without the header everyone would share one visitor limit.
+        if self.client_ip_header is None and self.vercel:
+            self.client_ip_header = VERCEL_CLIENT_IP_HEADER
+        return self
 
 
 def load_settings[SettingsT: Settings](

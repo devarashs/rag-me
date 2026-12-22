@@ -136,7 +136,7 @@ Set in `.env` locally or as environment variables in production. See
 | `GOOGLE_AI_API_KEY` | yes | |
 | `DATABASE_URL` | yes | |
 | `RATE_LIMIT_HASH_KEY` | API only | |
-| `CLIENT_IP_HEADER` | on Vercel: `x-vercel-forwarded-for` | socket address |
+| `CLIENT_IP_HEADER` | behind a proxy | on Vercel `x-vercel-forwarded-for`, else the socket address |
 | `GENERATION_MODEL` | | `gemini-3.1-flash-lite` |
 | `EMBEDDING_MODEL` | | `gemini-embedding-2` |
 | `MIN_SIMILARITY` | | `0.62` |
@@ -145,6 +145,16 @@ Set in `.env` locally or as environment variables in production. See
 | `VISITOR_RATE_LIMIT_REQUESTS` / `_WINDOW_SECONDS` | | 10 per 600 s |
 | `VISITOR_DAILY_QUESTION_CAP` | | `20` |
 | `DAILY_QUESTION_CAP` | | `200` |
+
+### Before deploying
+
+The visitor limits need the visitor's real address. Behind a proxy without
+`CLIENT_IP_HEADER`, all visitors would share one limit. On Vercel, check that:
+
+1. Production has `CLIENT_IP_HEADER=x-vercel-forwarded-for`, or "Enable access to
+   System Environment Variables" is on, which lets the app choose that header itself.
+2. After deploying and asking one question, the function logs contain neither
+   `CLIENT_IP_HEADER is not set` nor `request without the ... header`.
 
 ### Tests
 

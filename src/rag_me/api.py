@@ -197,6 +197,11 @@ def create_production_app() -> FastAPI:
     from rag_me.config import load_settings
 
     settings = load_settings(ApiSettings)
+    if settings.client_ip_header is None:
+        logger.warning(
+            "CLIENT_IP_HEADER is not set, so visitors are told apart by socket address. "
+            "Behind a proxy they would all share one visitor limit."
+        )
     pool = create_connection_pool(settings.database_url.get_secret_value())
     client = create_gemini_client(settings.google_ai_api_key.get_secret_value())
 
@@ -278,6 +283,11 @@ def resolve_client_ip(request: Request, client_ip_header: str | None) -> str:
         first_address = header_value.split(",")[0].strip()
         if first_address:
             return first_address
+        logger.warning(
+            "request without the %s header: using the socket address, which other visitors "
+            "may share",
+            client_ip_header,
+        )
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
