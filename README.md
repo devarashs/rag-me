@@ -179,6 +179,23 @@ If generation fails after streaming has started, an `error` event replaces
 invalid question, `429` with `Retry-After` when rate limited, `503` when a
 dependency is down. `GET /api/health` checks that the database is reachable.
 
+## What happens to your question
+
+- **It goes to Google.** The server sends your question to Google's Gemini API,
+  first to search my notes and then, if they are relevant, together with the
+  matching sections to write the answer. Your IP address is not sent with it.
+- **Google may use it.** This project uses the free tier. Under the
+  [Gemini API terms](https://aistudio.google.com/docs/terms) for unpaid services
+  (effective March 23, 2026), Google uses the questions and answers to provide,
+  improve and develop its products and machine learning. Human reviewers may read
+  them, after Google has disconnected them from my account, API key and project.
+  Those terms say not to submit sensitive, confidential or personal information,
+  so please leave it out of your question.
+- **This app does not store it.** Questions and answers are not written to its
+  database or its logs. Google's own retention is up to Google.
+- **The page loads its font from Google Fonts**, so your browser also contacts
+  Google directly, which shows Google your IP address.
+
 ## Security and privacy
 
 - **Rate limits** stop one visitor from spending the free model quota for
