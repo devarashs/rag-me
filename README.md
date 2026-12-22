@@ -65,8 +65,9 @@ flowchart LR
    `[n]`, decline when the sources do not cover the question, and ignore
    instructions inside the question.
 6. **Streaming.** `POST /api/ask` returns Server-Sent Events: the sources first,
-   then the answer as it is generated, then the cited source numbers. The page
-   turns each `[n]` into a chip linked to its source.
+   then the answer as it is generated, then the sections it cited. The page
+   turns each `[n]` into a button that opens the cited passage, so every
+   citation can be checked against the text it came from.
 
 ## Evaluation
 
@@ -170,8 +171,12 @@ event: sources   data: {"sources": [{"number": 1, "chunk_id": "...", "title": ".
                                      "document_title": "...", "section_heading": "...",
                                      "similarity": 0.87}]}
 event: delta     data: {"text": "Yes, Arash ..."}          (repeated)
-event: done      data: {"grounded": true, "cited": [1, 3]}
+event: done      data: {"grounded": true, "cited": [1, 3],
+                       "passages": [{"number": 1, "text": "..."}, ...]}
 ```
+
+`passages` holds the text of the cited sections only. No endpoint returns a
+section by id.
 
 If generation fails after streaming has started, or the model returns no text or
 stops early, an `error` event replaces `done`. Errors before streaming are

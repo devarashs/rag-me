@@ -20,10 +20,17 @@ const askButton = document.getElementById("ask-button");
 const conversation = document.getElementById("conversation");
 const welcome = document.getElementById("welcome");
 const exchangeTemplate = document.getElementById("exchange-template");
+const passageDialog = document.getElementById("passage-dialog");
+const passageTitle = document.getElementById("passage-title");
+const passageDocument = document.getElementById("passage-document");
+const passageText = document.getElementById("passage-text");
 const hint = document.getElementById("hint");
 const defaultHintText = hint.textContent;
 
 let isAnswering = false;
+// The citation that opened the passage dialog, to return focus to.
+let passageOpener = null;
+let pressStartedOnBackdrop = false;
 
 // --- events ---------------------------------------------------------------------
 
@@ -47,6 +54,23 @@ questionInput.addEventListener("input", () => {
 welcome.addEventListener("click", (event) => {
   const suggestion = event.target.closest(".suggestion");
   if (suggestion) submitQuestion(suggestion.dataset.question);
+});
+
+document.getElementById("passage-close").addEventListener("click", () => passageDialog.close());
+
+// The dialog has no padding, so an event on the element itself is on the backdrop.
+// The press must start there too: selecting text and letting go outside is not a close.
+passageDialog.addEventListener("pointerdown", (event) => {
+  pressStartedOnBackdrop = event.target === passageDialog;
+});
+passageDialog.addEventListener("click", (event) => {
+  if (event.target === passageDialog && pressStartedOnBackdrop) passageDialog.close();
+});
+
+// Explicit, because Safari does not focus a tapped button and so has nothing to restore.
+passageDialog.addEventListener("close", () => {
+  passageOpener?.focus();
+  passageOpener = null;
 });
 
 // --- flow -----------------------------------------------------------------------
@@ -102,7 +126,10 @@ async function readAnswerStream(response, exchange) {
       // split across pieces, and answers are short enough for this to be cheap.
       renderAnswerText(exchange.answerText, answerText, sources);
     } else if (event === "done") {
-      showCitedSources(exchange, sources, data.cited);
+      const passages = new Map(data.passages.map(({ number, text }) => [number, text]));
+      // Citations become buttons only now: earlier re-renders would drop their focus.
+      renderAnswerText(exchange.answerText, answerText, sources, passages);
+      showCitedSources(exchange, sources, data.cited, passages);
       receivedTerminalEvent = true;
     } else if (event === "error") {
       showExchangeError(exchange, data.detail);
@@ -183,8 +210,9 @@ function createExchange(question) {
 }
 
 // Replaces the container's content with `text`, turning each valid citation
-// number into a chip. Numbers that match no source stay as plain text.
-function renderAnswerText(container, text, sources) {
+// number into a chip. Numbers that match no source stay as plain text. A chip whose
+// passage is in `passages` (number to text) is a button that opens it.
+function renderAnswerText(container, text, sources, passages = new Map()) {
   const sourcesByNumber = new Map(sources.map((source) => [source.number, source]));
   const nodes = [];
   let lastIndex = 0;
@@ -192,15 +220,18 @@ function renderAnswerText(container, text, sources) {
     const numbers = match[1].split(",").map((part) => Number(part.trim()));
     if (!numbers.every((number) => sourcesByNumber.has(number))) continue;
     nodes.push(document.createTextNode(text.slice(lastIndex, match.index)));
-    for (const number of numbers) nodes.push(createCitationChip(sourcesByNumber.get(number)));
+    for (const number of numbers) {
+      nodes.push(createCitationChip(sourcesByNumber.get(number), passages.get(number)));
+    }
     lastIndex = match.index + match[0].length;
   }
   nodes.push(document.createTextNode(text.slice(lastIndex)));
   container.replaceChildren(...nodes);
 }
 
-function createCitationChip(source) {
-  const chip = document.createElement("span");
+function createCitationChip(source, passage) {
+  const chip =
+    passage === undefined ? document.createElement("span") : createPassageButton(source, passage);
   chip.className = "cite";
   chip.title = source.section_heading;
   const label = document.createElement("span");
@@ -210,7 +241,24 @@ function createCitationChip(source) {
   return chip;
 }
 
-function showCitedSources(exchange, sources, citedNumbers) {
+function createPassageButton(source, passage) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute("aria-haspopup", "dialog");
+  button.addEventListener("click", () => openPassage(button, source, passage));
+  return button;
+}
+
+function openPassage(opener, source, passage) {
+  passageOpener = opener;
+  passageTitle.textContent = `Source ${source.number}: ${source.section_heading}`;
+  passageDocument.textContent = source.document_title;
+  passageText.textContent = passage;
+  passageDialog.showModal();
+  passageText.scrollTop = 0;
+}
+
+function showCitedSources(exchange, sources, citedNumbers, passages) {
   const cited = citedNumbers
     .map((number) => sources.find((source) => source.number === number))
     .filter(Boolean)
@@ -220,13 +268,14 @@ function showCitedSources(exchange, sources, citedNumbers) {
   exchange.sources.querySelector(".sources-label").textContent =
     cited.length === 1 ? "1 source" : `${cited.length} sources`;
   const list = exchange.sources.querySelector(".source-list");
-  for (const source of cited) list.append(createSourceCard(source));
+  for (const source of cited) list.append(createSourceCard(source, passages.get(source.number)));
   exchange.sources.hidden = false;
 }
 
-function createSourceCard(source) {
+function createSourceCard(source, passage) {
   const item = document.createElement("li");
-  item.className = "source";
+  const card = createPassageButton(source, passage);
+  card.className = "source";
 
   const number = document.createElement("span");
   number.className = "cite source-number";
@@ -241,7 +290,8 @@ function createSourceCard(source) {
   documentTitle.textContent = source.document_title;
   text.append(heading, documentTitle);
 
-  item.append(number, text);
+  card.append(number, text);
+  item.append(card);
   return item;
 }
 

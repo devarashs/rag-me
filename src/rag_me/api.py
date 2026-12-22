@@ -8,7 +8,11 @@ Response formats:
       event: sources   data: {"sources": [{"number", "chunk_id", "title",
                                  "document_title", "section_heading", "similarity"}]}
       event: delta     data: {"text": "..."}            (repeated)
-      event: done      data: {"grounded": bool, "cited": [numbers]}
+      event: done      data: {"grounded": bool, "cited": [numbers],
+                                 "passages": [{"number", "text"}]}
+
+  `passages` holds the full text of the cited sections only, so a visitor can
+  check the answer against them. There is no way to request a section by id.
 
   If generation fails after streaming has begun, or the model returns no text
   or stops early, the HTTP status is already 200, so an `error` event
@@ -371,11 +375,16 @@ def stream_answer_events(
     finally:
         answer.text_pieces.close()
         on_finish(outcome)
+    cited = extract_cited_source_numbers(answer_text, len(answer.sources))
     yield format_sse(
         "done",
         {
             "grounded": answer.is_grounded,
-            "cited": extract_cited_source_numbers(answer_text, len(answer.sources)),
+            "cited": cited,
+            "passages": [
+                {"number": number, "text": answer.sources[number - 1].chunk.body}
+                for number in cited
+            ],
         },
     )
 
@@ -385,7 +394,10 @@ def numbered(answer: AnswerStream) -> list[tuple[int, RetrievedChunk]]:
 
 
 def describe_source(number: int, source: RetrievedChunk) -> dict[str, Any]:
-    """Public view of a source: deliberately no body text, just enough to cite it."""
+    """Public view of a source: deliberately no body text, just enough to cite it.
+
+    Bodies of the sections the answer cites follow in the `done` event.
+    """
     return {
         "number": number,
         "chunk_id": source.chunk.chunk_id,
