@@ -193,8 +193,8 @@ dependency is down. `GET /api/health` checks that the database is reachable.
   so please leave it out of your question.
 - **This app does not store it.** Questions and answers are not written to its
   database or its logs. Google's own retention is up to Google.
-- **Your IP address** is processed by [Vercel](https://vercel.com/legal/privacy-notice),
-  which hosts the site and passes it to this app. To limit how many questions one
+- **Your IP address** reaches Vercel, which hosts the site, with every request.
+  Vercel passes it to this app. To limit how many questions one
   visitor can ask, the app keeps a counter under a keyed hash of the address, not
   the address itself. A counter is deleted when the next question arrives after it
   is two days old, so it can stay longer while nobody uses the site.
