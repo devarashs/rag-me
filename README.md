@@ -136,7 +136,7 @@ Set in `.env` locally or as environment variables in production. See
 | `GOOGLE_AI_API_KEY` | yes | |
 | `DATABASE_URL` | yes | |
 | `RATE_LIMIT_HASH_KEY` | API only | |
-| `CLIENT_IP_HEADER` | behind a proxy | on Vercel `x-vercel-forwarded-for`, else the socket address |
+| `CLIENT_IP_HEADER` | behind a proxy; on Vercel: `x-vercel-forwarded-for` | socket address |
 | `GENERATION_MODEL` | | `gemini-3.1-flash-lite` |
 | `EMBEDDING_MODEL` | | `gemini-embedding-2` |
 | `MIN_SIMILARITY` | | `0.62` |
@@ -146,15 +146,17 @@ Set in `.env` locally or as environment variables in production. See
 | `VISITOR_DAILY_QUESTION_CAP` | | `20` |
 | `DAILY_QUESTION_CAP` | | `200` |
 
-### Before deploying
+### Deploying on Vercel
 
 The visitor limits need the visitor's real address. Behind a proxy without
-`CLIENT_IP_HEADER`, all visitors would share one limit. On Vercel, check that:
+`CLIENT_IP_HEADER`, all visitors would share one limit.
 
-1. Production has `CLIENT_IP_HEADER=x-vercel-forwarded-for`, or "Enable access to
-   System Environment Variables" is on, which lets the app choose that header itself.
-2. After deploying and asking one question, the function logs contain neither
-   `CLIENT_IP_HEADER is not set` nor `request without the ... header`.
+- **Before deploying**, set this in the project's environment variables for Production:
+  `CLIENT_IP_HEADER=x-vercel-forwarded-for`. The app falls back to that header by
+  itself only if the project exposes Vercel's system environment variables, so do
+  not rely on it.
+- **After deploying**, ask one question and check that the function logs contain
+  neither `CLIENT_IP_HEADER is not set` nor `request without the ... header`.
 
 ### Tests
 
