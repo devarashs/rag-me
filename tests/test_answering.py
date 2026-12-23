@@ -9,6 +9,7 @@ from rag_me.answering import (
     build_prompt,
     build_system_instruction,
     extract_cited_source_numbers,
+    find_unlinkable_citations,
     no_answer_message,
     normalize_question,
 )
@@ -227,3 +228,19 @@ def test_extract_cited_source_numbers(
     answer_text: str, source_count: int, expected: list[int]
 ) -> None:
     assert extract_cited_source_numbers(answer_text, source_count) == expected
+
+
+@pytest.mark.parametrize(
+    ("answer_text", "expected"),
+    [
+        ("Go [1] and TypeScript [2, 3].", []),
+        ("No citations.", []),
+        ("Go [1] [4].", ["[4]"]),
+        ("Go [0].", ["[0]"]),
+        ("Go [1, 9].", ["[1, 9]"]),
+        ("Go [1-2] and [2\u20133].", ["[1-2]", "[2\u20133]"]),
+        ("An aside [see 2] is not a citation.", []),
+    ],
+)
+def test_unlinkable_citations_are_those_the_page_leaves_as_text(answer_text, expected) -> None:
+    assert find_unlinkable_citations(answer_text, source_count=3) == expected

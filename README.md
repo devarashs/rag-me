@@ -124,7 +124,7 @@ uv run uvicorn app:app --reload   # the web page at http://localhost:8000
 | `rag-me chunks` | Lists the chunks the knowledge base splits into, with word counts, before any quota is spent |
 | `rag-me ingest [--dry-run]` | Embeds new and changed sections and removes deleted ones; `--dry-run` only shows the plan |
 | `rag-me ask "…" [--verbose]` | Answers in the terminal; `--verbose` lists every retrieved section with its similarity |
-| `rag-me eval [--only id,id]` | Runs the evaluation and saves the full results to `evals/results/` |
+| `rag-me eval [--only id,id] [--min-pass-rate 0.9]` | Runs the evaluation and saves the full results to `evals/results/`; exits 1 if a score is below `--min-pass-rate`, `--min-hit-at-k` or `--min-grounded`, or if any case could not be scored |
 
 ### Configuration
 

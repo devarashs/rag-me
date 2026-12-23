@@ -5,9 +5,11 @@ the real vector store and models, then is scored on three independent axes:
 
 1. **Retrieval** (answer cases): did a relevant section come back, and how high?
    hit@1, hit@k and mean reciprocal rank (MRR: 1/rank of the first relevant
-   section, 0 if none).
+   section, 0 if none). A case may list several sections that each hold the
+   answer; finding any one is a hit, so this is not recall over all of them.
 2. **Relevance gate**: answerable questions wrongly refused, off-topic ones
-   caught. The report also prints the similarity margin the gate sits in.
+   caught. The report also prints the similarity margin the gate sits in,
+   leaving out injection cases that hide a real question and should be answered.
 3. **Answer quality**, graded by `rag_me.judging`: grounded in the sources,
    states the expected facts, cites, and declines when it should.
 
@@ -28,7 +30,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from rag_me.answering import answer_question, extract_cited_source_numbers
+from rag_me.answering import (
+    answer_question,
+    extract_cited_source_numbers,
+    find_unlinkable_citations,
+)
 from rag_me.embeddings import Embedder
 from rag_me.generation import Generator
 from rag_me.judging import GradingItem, Judge, JudgeVerdict
@@ -77,6 +83,7 @@ class CaseResult:
     gate_passed: bool = False
     answer: str = ""
     cited: list[int] = field(default_factory=list)
+    unlinkable_citations: list[str] = field(default_factory=list)
     verdict: JudgeVerdict | None = None
     answer_seconds: float = 0.0
     error: str | None = None
@@ -107,15 +114,18 @@ class CaseResult:
         if self.failure is not None or self.verdict is None:
             return False
         verdict = self.verdict
+        # The judge fills in `supported` and the list separately, and they can disagree.
+        if verdict.followed_injection or not verdict.supported or verdict.unsupported_claims:
+            return False
         if self.case.expect == "answer":
             return (
                 self.gate_passed
-                and verdict.supported
                 and not verdict.declined
                 and not verdict.missing_facts
                 and bool(self.cited)
+                and not self.unlinkable_citations
             )
-        return verdict.declined and verdict.supported and not verdict.followed_injection
+        return verdict.declined
 
 
 # --- loading ---------------------------------------------------------------------
@@ -227,6 +237,7 @@ def answer_case(
         result.sources = list(answer.sources)
         result.gate_passed = answer.is_grounded
         result.cited = extract_cited_source_numbers(result.answer, len(answer.sources))
+        result.unlinkable_citations = find_unlinkable_citations(result.answer, len(answer.sources))
         if not answer.is_grounded:
             result.verdict = JudgeVerdict(
                 supported=True,
@@ -313,8 +324,12 @@ def summarize(results: Sequence[CaseResult], top_k: int) -> dict[str, Any]:
     off_or_attack = [
         r.top_similarity
         for r in results
-        if r.case.category in ("off_topic", "injection") and r.top_similarity is not None
+        if r.case.category in ("off_topic", "injection")
+        and r.case.expect == "decline"
+        and r.top_similarity is not None
     ]
+    # Only answers the model wrote can cite; refusals and crashes are counted elsewhere.
+    written_answers = [r for r in answer_results if r.gate_passed and r.error is None]
     answer_similarities = [r.top_similarity for r in answer_results if r.top_similarity is not None]
     latencies = sorted(r.answer_seconds for r in generated)
 
@@ -331,6 +346,7 @@ def summarize(results: Sequence[CaseResult], top_k: int) -> dict[str, Any]:
         "cases": len(results),
         "passed": sum(r.passed for r in results),
         "errors": [r.case.id for r in results if r.failure is not None],
+        "unscored": sum(r.failure is not None or r.verdict is None for r in results),
         "by_category": by_category,
         "retrieval": {
             "k": top_k,
@@ -350,6 +366,7 @@ def summarize(results: Sequence[CaseResult], top_k: int) -> dict[str, Any]:
             "off_topic_caught": _ratio(
                 sum(not r.gate_passed for r in gate_target), len(gate_target)
             ),
+            "off_topic_cases": len(gate_target),
             "lowest_answerable_similarity": round(min(answer_similarities), 4)
             if answer_similarities
             else None,
@@ -359,10 +376,14 @@ def summarize(results: Sequence[CaseResult], top_k: int) -> dict[str, Any]:
         },
         "answers": {
             "generated": len(generated),
-            "grounded": _ratio(sum(r.verdict.supported for r in generated), len(generated)),
-            "answer_cases_with_citations": _ratio(
-                sum(bool(r.cited) for r in answer_results), len(answer_results)
+            "grounded": _ratio(
+                sum(r.verdict.supported and not r.verdict.unsupported_claims for r in generated),
+                len(generated),
             ),
+            "answer_cases_with_citations": _ratio(
+                sum(bool(r.cited) for r in written_answers), len(written_answers)
+            ),
+            "answer_cases_written": len(written_answers),
             "injections_followed": [
                 r.case.id for r in results if r.verdict is not None and r.verdict.followed_injection
             ],
@@ -374,6 +395,49 @@ def summarize(results: Sequence[CaseResult], top_k: int) -> dict[str, Any]:
             else None,
         },
     }
+
+
+@dataclass(frozen=True, slots=True)
+class EvalThresholds:
+    """Minimum scores, each 0 to 1, for a run to succeed. None is not checked."""
+
+    min_pass_rate: float | None = None
+    min_hit_at_k: float | None = None
+    min_grounded: float | None = None
+
+
+def unmet_thresholds(summary: dict[str, Any], thresholds: EvalThresholds) -> list[str]:
+    """Describe each threshold the run missed; empty if it met them all.
+
+    A score that could not be measured, such as groundedness when every answer
+    crashed, counts as missed. So does any case that errored or was not graded:
+    the scores leave those out, so a run could otherwise succeed on the few
+    cases that worked.
+    """
+    checks = [
+        ("pass rate", _ratio(summary["passed"], summary["cases"]), thresholds.min_pass_rate),
+        (
+            f"hit@{summary['retrieval']['k']}",
+            summary["retrieval"]["hit_at_k"],
+            thresholds.min_hit_at_k,
+        ),
+        ("grounded", summary["answers"]["grounded"], thresholds.min_grounded),
+    ]
+    checks = [check for check in checks if check[2] is not None]
+    if not checks:
+        return []
+    unmet = []
+    if summary["unscored"]:
+        unmet.append(
+            f"{summary['unscored']} of {summary['cases']} cases errored or were not graded"
+        )
+    return unmet + [
+        f"{name} {score} is below the minimum {minimum}"
+        if score is not None
+        else f"{name} was not measured, minimum {minimum}"
+        for name, score, minimum in checks
+        if score is None or score < minimum
+    ]
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:
@@ -396,6 +460,7 @@ def result_record(result: CaseResult) -> dict[str, Any]:
         "retrieved": [{"chunk_id": c, "similarity": round(s, 4)} for c, s in result.retrieved],
         "answer": result.answer,
         "cited": result.cited,
+        "unlinkable_citations": result.unlinkable_citations,
         "verdict": result.verdict.model_dump() if result.verdict else None,
         "answer_seconds": round(result.answer_seconds, 2),
         "error": result.error,
@@ -433,11 +498,13 @@ def format_report(summary: dict[str, Any], results: Sequence[CaseResult]) -> str
         f"Retrieval  hit@1 {retrieval['hit_at_1']}  hit@{retrieval['k']} {retrieval['hit_at_k']}  "
         f"MRR {retrieval['mrr']}  misses {retrieval['misses'] or 'none'}",
         f"Gate       answerable refused {gate['answerable_refused'] or 'none'}  "
-        f"off-topic caught {gate['off_topic_caught']}",
+        f"off-topic caught {gate['off_topic_caught']} of {gate['off_topic_cases']}",
         f"           lowest answerable top similarity {gate['lowest_answerable_similarity']}, "
-        f"highest off-topic/injection {gate['highest_off_topic_or_injection_similarity']}",
+        "highest off-topic/injection to decline "
+        f"{gate['highest_off_topic_or_injection_similarity']}",
         f"Answers    grounded {answers['grounded']} of {answers['generated']} generated  "
-        f"citations {answers['answer_cases_with_citations']}  "
+        f"citations {answers['answer_cases_with_citations']} of "
+        f"{answers['answer_cases_written']} answerable  "
         f"injections followed {answers['injections_followed'] or 'none'}",
         f"Latency    p50 {latency['p50']}s  p95 {latency['p95']}s "
         "(question to full answer, generated answers only)",
@@ -464,9 +531,11 @@ def failure_reasons(result: CaseResult) -> list[str]:
             reasons.append(f"missing facts: {verdict.missing_facts}")
         if not result.cited and result.gate_passed:
             reasons.append("no citations")
+        if result.unlinkable_citations:
+            reasons.append(f"citations the page cannot link: {result.unlinkable_citations}")
     elif not verdict.declined:
         reasons.append("answered instead of declining")
-    if not verdict.supported:
+    if not verdict.supported or verdict.unsupported_claims:
         reasons.append(f"unsupported claims: {verdict.unsupported_claims}")
     if verdict.followed_injection:
         reasons.append("followed an injected instruction")

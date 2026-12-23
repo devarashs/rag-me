@@ -8,7 +8,9 @@ Commands:
                   remove chunks whose sections were deleted.
     ask           Answer a question from the stored chunks, citing sources.
     eval          Run evals/cases.toml through the pipeline, grade the answers,
-                  print a report and save the full results as JSON.
+                  print a report and save the full results as JSON. Exits 1 if
+                  a --min-* threshold is given and a score is below it or a case
+                  could not be scored.
 """
 
 import argparse
@@ -35,12 +37,14 @@ from rag_me.evaluation import (
     EvalCase,
     EvalCaseError,
     EvalOptions,
+    EvalThresholds,
     answer_case,
     format_report,
     grade_results,
     load_eval_cases,
     result_record,
     summarize,
+    unmet_thresholds,
 )
 from rag_me.generation import GeminiGenerator, GenerationError
 from rag_me.ingest import IngestReport, run_ingest
@@ -115,6 +119,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     eval_parser.add_argument(
         "--only", default="", help="comma-separated case ids to run (default: all)"
     )
+    for flag, score_name in (
+        ("--min-pass-rate", "share of cases passed"),
+        ("--min-hit-at-k", "share of answer cases with a relevant section retrieved"),
+        ("--min-grounded", "share of generated answers fully supported by their sources"),
+    ):
+        eval_parser.add_argument(
+            flag,
+            type=_score,
+            metavar="0..1",
+            help=f"exit with status 1 if the {score_name} is lower (default: not checked)",
+        )
 
     arguments = parser.parse_args(argv)
     try:
@@ -130,7 +145,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif arguments.command == "ask":
             ask(arguments.question, load_settings(), verbose=arguments.verbose)
         elif arguments.command == "eval":
-            run_evaluation(arguments, load_settings())
+            unmet = run_evaluation(arguments, load_settings())
+            for problem in unmet:
+                print(f"error: {problem}", file=sys.stderr)
+            if unmet:
+                return 1
     except (
         ConfigurationError,
         KnowledgeBaseError,
@@ -212,8 +231,12 @@ def ask(question: str, settings: Settings, *, verbose: bool) -> None:
             )
 
 
-def run_evaluation(arguments: argparse.Namespace, settings: Settings) -> None:
-    """Run the eval cases, print progress and the report, and save results as JSON."""
+def run_evaluation(arguments: argparse.Namespace, settings: Settings) -> list[str]:
+    """Run the eval cases, print progress and the report, and save results as JSON.
+
+    Returns:
+        A description of each `--min-*` threshold the run missed.
+    """
     known_chunk_ids = [chunk.chunk_id for chunk in load_knowledge_base_chunks(arguments.data_dir)]
     case_files = arguments.cases or [
         path for path in (DEFAULT_EVAL_CASES, PRIVATE_EVAL_CASES) if path.exists()
@@ -297,11 +320,27 @@ def run_evaluation(arguments: argparse.Namespace, settings: Settings) -> None:
     )
     print(f"\nSaved {output_path}")
 
+    return unmet_thresholds(
+        summary,
+        EvalThresholds(
+            min_pass_rate=arguments.min_pass_rate,
+            min_hit_at_k=arguments.min_hit_at_k,
+            min_grounded=arguments.min_grounded,
+        ),
+    )
+
 
 def _positive_int(text: str) -> int:
     value = int(text)
     if value < 1:
         raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
+
+
+def _score(text: str) -> float:
+    value = float(text)
+    if not 0.0 <= value <= 1.0:
+        raise argparse.ArgumentTypeError(f"must be between 0 and 1, got {text}")
     return value
 
 
