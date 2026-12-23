@@ -10,8 +10,9 @@ Response formats:
       event: delta     data: {"text": "..."}            (repeated)
       event: done      data: {"grounded": bool, "cited": [numbers]}
 
-  If generation fails after streaming has begun, the HTTP status is already
-  200, so an `error` event (`data: {"detail": "..."}`) replaces `done`.
+  If generation fails after streaming has begun, or the model returns no text
+  or stops early, the HTTP status is already 200, so an `error` event
+  (`data: {"detail": "..."}`) replaces `done`.
 - Every error before streaming is RFC 9457 Problem Details
   (`application/problem+json`) with a matching HTTP status: 422 for a bad
   question, 429 with `Retry-After` when rate limited, 503 when a dependency is
@@ -24,19 +25,22 @@ search, never while waiting on Gemini.
 import json
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
+from collections.abc import Generator as PythonGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
+import anyio
 import psycopg
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.genai import errors as genai_errors
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.types import Receive, Scope, Send
 
 from rag_me.answering import (
     AnswerStream,
@@ -47,7 +51,13 @@ from rag_me.answering import (
 )
 from rag_me.config import ApiSettings
 from rag_me.database import create_connection_pool
-from rag_me.embeddings import Embedder, EmbeddingError, GeminiEmbedder, create_gemini_client
+from rag_me.embeddings import (
+    GEMINI_REQUEST_ERRORS,
+    Embedder,
+    EmbeddingError,
+    GeminiEmbedder,
+    create_gemini_client,
+)
 from rag_me.generation import GeminiGenerator, Generator
 from rag_me.rate_limit import PostgresRateLimiter, RateLimitDecision, RateLimiter, RateLimitPolicy
 from rag_me.store import ChunkSearcher, PostgresChunkStore, RetrievedChunk
@@ -58,6 +68,17 @@ logger = logging.getLogger("rag_me.api")
 # question limit (answering.MAX_QUESTION_LENGTH) is applied after it.
 MAX_RAW_QUESTION_LENGTH = 2_000
 SECONDS_PER_DAY = 86_400
+
+# A visitor is waiting, so give up much sooner than ingest does. An answer makes
+# two Gemini requests (embed, generate), so the worst case is about two minutes,
+# inside Vercel's 300 s function limit. The SDK also sends the timeout to Gemini as
+# the deadline for the whole answer, so it stays well above the measured p95 of
+# about 11 s (ROADMAP.md, phase 3).
+GEMINI_TIMEOUT_SECONDS = 30.0
+GEMINI_ATTEMPTS = 2
+
+# How an answer stream ended, for the logs: the HTTP status is 200 in every case.
+StreamOutcome = Literal["completed", "failed", "abandoned"]
 
 
 # --- request and response models --------------------------------------------------
@@ -169,14 +190,17 @@ def create_app(dependencies: ApiDependencies, lifespan: Any = None) -> FastAPI:
                 min_similarity=dependencies.answering.min_similarity,
                 contact_email=dependencies.answering.contact_email,
             )
-        except (psycopg.Error, genai_errors.APIError, EmbeddingError):
+        except (psycopg.Error, *GEMINI_REQUEST_ERRORS, EmbeddingError):
             logger.exception("ask failed before streaming")
             return problem_response(
                 503, "Temporarily unavailable", "The service could not answer right now."
             )
 
-        return StreamingResponse(
-            stream_answer_events(answer, on_finish=lambda: log_answer(request, answer, started_at)),
+        return ClosingStreamingResponse(
+            stream_answer_events(
+                answer,
+                on_finish=lambda outcome: log_answer(request, answer, started_at, outcome),
+            ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
@@ -204,7 +228,11 @@ def create_production_app() -> FastAPI:
 
     settings = load_settings(ApiSettings)
     pool = create_connection_pool(settings.database_url.get_secret_value())
-    client = create_gemini_client(settings.google_ai_api_key.get_secret_value())
+    client = create_gemini_client(
+        settings.google_ai_api_key.get_secret_value(),
+        timeout_seconds=GEMINI_TIMEOUT_SECONDS,
+        attempts=GEMINI_ATTEMPTS,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -294,15 +322,46 @@ def resolve_client_ip(request: Request, client_ip_header: str | None) -> str:
     return "unknown"
 
 
-def stream_answer_events(answer: AnswerStream, on_finish: Callable[[], None]) -> Iterator[str]:
-    """Render an `AnswerStream` as Server-Sent Events (see the module docstring)."""
+class ClosingStreamingResponse(StreamingResponse):
+    """A `StreamingResponse` that closes its events as soon as the response ends.
+
+    When a visitor disconnects, Starlette only drops the generator. It, and the
+    Gemini connection behind it, would stay open until garbage collection, which
+    can be as late as the next request.
+    """
+
+    def __init__(self, events: PythonGenerator[str], **options: Any) -> None:
+        super().__init__(events, **options)
+        self._events = events
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Shielded: a cancelled request must still clean up. In a thread,
+            # like the iteration itself, because closing does network I/O.
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(self._events.close)
+
+
+def stream_answer_events(
+    answer: AnswerStream, on_finish: Callable[[StreamOutcome], None]
+) -> PythonGenerator[str]:
+    """Render an `AnswerStream` as Server-Sent Events (see the module docstring).
+
+    `on_finish` is called once when the text ends. The outcome is "abandoned" if
+    the visitor disconnected first.
+    """
     yield format_sse("sources", {"sources": [describe_source(n, s) for n, s in numbered(answer)]})
     answer_text = ""
+    outcome: StreamOutcome = "abandoned"
     try:
         for text_piece in answer.text_pieces:
             answer_text += text_piece
             yield format_sse("delta", {"text": text_piece})
+        outcome = "completed"
     except Exception:
+        outcome = "failed"
         # Headers (200) are already sent, so the failure must travel in-band.
         logger.exception("answer stream failed mid-generation")
         yield format_sse(
@@ -310,7 +369,8 @@ def stream_answer_events(answer: AnswerStream, on_finish: Callable[[], None]) ->
         )
         return
     finally:
-        on_finish()
+        answer.text_pieces.close()
+        on_finish(outcome)
     yield format_sse(
         "done",
         {
@@ -375,11 +435,15 @@ def log_request(request: Request, *, status: int, started_at: float, **fields: A
     logger.info(json.dumps(record))
 
 
-def log_answer(request: Request, answer: AnswerStream, started_at: float) -> None:
+def log_answer(
+    request: Request, answer: AnswerStream, started_at: float, outcome: StreamOutcome
+) -> None:
     log_request(
         request,
         status=200,
         started_at=started_at,
+        outcome=outcome,
         grounded=answer.is_grounded,
-        top_similarity=round(answer.sources[0].similarity, 4) if answer.sources else None,
+        # Logged for refusals too: tuning the gate needs the scores it rejected.
+        top_similarity=None if answer.top_similarity is None else round(answer.top_similarity, 4),
     )
