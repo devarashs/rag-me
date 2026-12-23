@@ -1,7 +1,7 @@
-"""Shared fixtures. Integration tests run against the real DATABASE_URL, inside a
-throwaway schema created per test and dropped afterwards, so they never touch the
-app's own `public.knowledge_chunks` table."""
+"""Shared fixtures. Integration tests run against TEST_DATABASE_URL, never the app's
+DATABASE_URL, each inside a throwaway schema that is dropped afterwards."""
 
+import os
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -15,43 +15,57 @@ from pgvector.psycopg import register_vector
 from sqlalchemy import create_engine, pool, text
 
 from rag_me.database import sqlalchemy_url
+from tests.integration_database import (
+    APP_DATABASE_VARIABLE,
+    APP_TABLES,
+    TEST_DATABASE_VARIABLE,
+    UnsafeTestDatabaseError,
+    assert_not_application_database,
+    select_test_database_url,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-# Every table the migrations create. Each must resolve into the throwaway schema
-# before a test may touch it; see assert_table_resolves_to_schema.
-MIGRATED_TABLES = ("knowledge_chunks", "rate_limit_counters")
 
+@pytest.fixture(scope="session")
+def integration_database_url() -> str:
+    """The checked test database URL; see tests/integration_database.py.
 
-def direct_database_url() -> str:
-    """DATABASE_URL from the environment or .env, pointed at Neon's direct endpoint.
-
-    Tests set a per-session `search_path`. Neon's `-pooler` host is PgBouncer in
-    transaction mode, which does not keep session settings between transactions,
-    so tests connect to the direct host instead (same name without `-pooler`).
-    A non-Neon URL is used unchanged.
+    Skips when none is configured, except in CI, where a skipped suite would
+    look like a passing one.
     """
-    import os
-
-    database_url = os.environ.get("DATABASE_URL") or dotenv_values(PROJECT_ROOT / ".env").get(
-        "DATABASE_URL"
-    )
-    if not database_url:
-        pytest.skip("integration test needs DATABASE_URL (environment or .env)")
-    return database_url.replace("-pooler.", ".", 1)
+    dotenv_variables = dotenv_values(PROJECT_ROOT / ".env")
+    try:
+        database_url = select_test_database_url(
+            os.environ.get(TEST_DATABASE_VARIABLE) or dotenv_variables.get(TEST_DATABASE_VARIABLE),
+            [os.environ.get(APP_DATABASE_VARIABLE), dotenv_variables.get(APP_DATABASE_VARIABLE)],
+        )
+        if database_url is None:
+            message = f"integration test needs {TEST_DATABASE_VARIABLE} (environment or .env)"
+            if os.environ.get("CI"):
+                pytest.fail(message)
+            pytest.skip(message)
+        with psycopg.connect(database_url, autocommit=True) as connection:
+            assert_not_application_database(connection)
+    except UnsafeTestDatabaseError as error:
+        pytest.fail(str(error), pytrace=False)
+    return database_url
 
 
 @pytest.fixture
-def migrated_schema_connection() -> Iterator[psycopg.Connection]:
+def migrated_schema_connection(integration_database_url: str) -> Iterator[psycopg.Connection]:
     """An autocommit connection whose search_path is a fresh, fully migrated schema."""
-    database_url = direct_database_url()
+    database_url = integration_database_url
     schema = f"test_{uuid.uuid4().hex[:12]}"
 
     engine = create_engine(sqlalchemy_url(database_url), poolclass=pool.NullPool)
     with engine.begin() as setup_connection:
+        # Installed in `public` before the migrations run: on an empty database
+        # they would otherwise install it in the throwaway schema, and dropping
+        # that schema would drop the extension. `public` stays on the path so
+        # the `vector` type resolves.
+        setup_connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector SCHEMA public"))
         setup_connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        # `public` stays on the path so the `vector` type, installed there by the
-        # extension, still resolves.
         setup_connection.execute(text(f'SET search_path TO "{schema}", public'))
         alembic_config = Config(str(PROJECT_ROOT / "alembic.ini"))
         alembic_config.attributes["connection"] = setup_connection
@@ -61,7 +75,7 @@ def migrated_schema_connection() -> Iterator[psycopg.Connection]:
     connection = psycopg.connect(database_url, autocommit=True)
     try:
         connection.execute(f'SET search_path TO "{schema}", public')
-        for table_name in MIGRATED_TABLES:
+        for table_name in APP_TABLES:
             assert_table_resolves_to_schema(connection, table_name, schema)
         register_vector(connection)
         yield connection

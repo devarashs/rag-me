@@ -149,12 +149,17 @@ Set in `.env` locally or as environment variables in production. See
 
 ```bash
 uv run pytest -m "not integration"   # fast, no network
-uv run pytest -m integration         # needs DATABASE_URL
+uv run pytest -m integration         # needs TEST_DATABASE_URL
 ```
 
-Integration tests run against a real Postgres, each inside a throwaway schema
-that is created and dropped per test. A guard refuses to run a test unless every
-table resolves into that schema, so tests cannot touch real data.
+Integration tests run against a real Postgres with pgvector, each inside a
+throwaway schema that is created and dropped per test. They use only
+`TEST_DATABASE_URL`, never the app's `DATABASE_URL`, and refuse to run if both
+name the same database, if the test database holds the app's tables, or if a
+table does not resolve into the throwaway schema.
+
+GitHub Actions runs ruff and both test suites on every pull request and every
+push to `main`, with Postgres in a service container.
 
 ## API
 

@@ -50,5 +50,5 @@ select = [
 testpaths = ["tests"]
 addopts = ["--strict-markers"]
 markers = [
-    "integration: needs a real Postgres (DATABASE_URL); creates and drops a throwaway schema",
+    "integration: needs a separate test Postgres (TEST_DATABASE_URL); creates and drops a throwaway schema",
 ]
