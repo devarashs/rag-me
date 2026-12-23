@@ -24,7 +24,7 @@ As part of his freelance work, Arash worked with Idehweb, a website and applicat
 
 ## Freelance work through Bardsoftware (2020 – Jul 2023)
 
-As part of his freelance work, Arash worked with Bardsoftware, an agency that took on multiple clients and distributed the work to developers like him. Through Bardsoftware, Arash built the front end for Bridgit's Books (https://bridgitaudio.com), a small business's online service for streaming and buying audiobooks, and for My ESA Doctor (https://myesadoctor.com), an online service for obtaining emotional support animal (ESA) letters from licensed therapists. He also built the React Native mobile app for Melk Pro (https://melk.pro), a real-estate listings and consultancy business, and published it on regional Android app stores.
+As part of his freelance work, Arash worked with Bardsoftware, an agency that took on multiple clients and distributed the work to developers like him. Through Bardsoftware, Arash was the React developer on Bridgit Audio (https://bridgitaudio.com, where the page title reads "Bridgit's Books"), a small business's online service for streaming and buying audiobooks, and on My ESA Doctor (https://myesadoctor.com), an online service for obtaining emotional support animal (ESA) letters from licensed therapists. He was also the React Native developer of the mobile app for Melk Pro (https://melk.pro), a real-estate listings and consultancy business, and published it on regional Android app stores.
 
 ## Education
 

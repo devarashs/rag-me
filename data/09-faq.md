@@ -42,11 +42,11 @@ Yes, at a working level. market-lens, Arash's real-time crypto market data tool,
 
 ## Does Arash have machine learning experience?
 
-Yes. Arash has trained models himself, not only called LLM APIs. He built a PyTorch facial attribute classifier combining ResNet-18, a bidirectional LSTM and multi-head attention; trained PPO, DQN and SAC reinforcement learning agents across six Gymnasium environments with Stable-Baselines3; and, in his EC-h-Louvain research project, combined graph embeddings and k-means clustering with h-Louvain for hypergraph community detection.
+Yes. Arash has trained models himself, not only called LLM APIs. He built a PyTorch facial attribute classifier combining ResNet-18, a bidirectional LSTM and multi-head attention; trained PPO, DQN and SAC reinforcement learning agents across six Gymnasium environments with Stable-Baselines3; and, in his EC-h-Louvain research project, used graph embeddings and k-means clusters as starting points for the Louvain algorithm in hypergraph community detection, with preliminary results so far.
 
 ## Has Arash built mobile apps?
 
-Yes. Arash built Cubby Drive Client, an open-source Android-first SSH/SFTP file manager in React Native and TypeScript with a custom native module he wrote in Kotlin. As a freelancer, he built and published the React Native Android app for Melk Pro, a real-estate listings business.
+Yes. Arash built Cubby Drive Client, an open-source Android-first SSH/SFTP file manager in React Native and TypeScript with a custom native module he wrote in Kotlin. As a freelancer, he was the React Native developer of the Android app for Melk Pro, which he also published. Melk Pro is a real-estate listings business.
 
 ## What's the most impressive thing Arash has built?
 

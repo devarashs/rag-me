@@ -4,7 +4,7 @@ Each skill lists where Arash actually used it, so answers can point to evidence.
 
 ## Programming languages Arash uses
 
-- **TypeScript / JavaScript (Node.js):** Arash's primary language for about six years. All Hypersonic backend services, freelance work.
+- **TypeScript / JavaScript (Node.js):** Arash's primary language for about six years. All Hypersonic backend services, freelance work, and the open-source projects Cubby Server and crypto-dono.
 - **Go:** sluice, netforge, DirectPortForward-Go and the independent network infrastructure tooling. netforge is written on the standard library alone, with no third-party dependencies. Arash has also used the Gin web framework in personal experiments and projects, not in production.
 - **Python:** working level. market-lens (asyncio, real-time ingestion), and machine learning and research work: EC-h-Louvain, the Reinforcement Learning Playground and facial attribute classification.
 - **SQL:** daily use with PostgreSQL, including recursive CTEs and query optimisation.
@@ -13,10 +13,10 @@ Each skill lists where Arash actually used it, so answers can point to evidence.
 ## Arash's backend frameworks and patterns
 
 - **NestJS:** Hypersonic REST API and economy microservice.
-- **Express.js, Fastify:** Fastify in Cubby Server (REST API for auth, files and folders); Express.js in the e-Vision server and freelance work.
+- **Express.js, Fastify:** Fastify in Cubby Server (REST API for auth, files and folders) and crypto-dono; Express.js in the e-Vision server and freelance work.
 - **REST, RPC, microservices:** Hypersonic platform (REST API plus an economy microservice over RPC).
 - **WebSockets:** a separate Socket.IO server for real-time features in the e-Vision e-commerce platform.
-- **Idempotency, webhooks, retries:** Stripe economy service at Hypersonic.
+- **Idempotency, webhooks, retries:** Stripe economy service at Hypersonic; signed payment webhooks in crypto-dono.
 - **Permission systems:** bitmask permissions with owner-defined groups in Hypersonic's Creator Hub.
 - **Package and dependency resolution:** Hypersonic package registry.
 - **Content-defined chunking (FastCDC) and delta patching:** Hypersonic game launcher.
@@ -39,7 +39,7 @@ Each skill lists where Arash actually used it, so answers can point to evidence.
 - **Stripe:** idempotent real-money payments and webhook de-duplication at Hypersonic.
 - **Escrow and payout maturation:** Hypersonic creator marketplace.
 - **Usage-based billing:** Dreamer (billed on real model cost) and game-server provisioning at Hypersonic.
-- **Cryptocurrency payments:** automated billing through Telegram bots in the independent network infrastructure work.
+- **Cryptocurrency payments:** automated billing through Telegram bots in the independent network infrastructure work; donations through NOWPayments in crypto-dono.
 
 ## Arash's cloud and infrastructure experience
 
@@ -88,14 +88,14 @@ Each skill lists where Arash actually used it, so answers can point to evidence.
 - **Speech-to-text and text-to-speech:** voice messages to the text agents through an STT model, and read-aloud replies through a TTS model, at Hypersonic.
 - **Agent memory and context management:** conversation history, session summarisation and provider-side prompt caching for the text and voice agents at Hypersonic.
 - **Local embedding models:** Arash has run embedding models locally, not only through hosted APIs.
-- **RAG and LLM evaluation:** rag-me, a framework-free RAG system on pgvector with a 34-case evaluation suite (retrieval hit@k and MRR, relevance-gate checks, LLM-as-judge answer grading).
+- **RAG and LLM evaluation:** rag-me, a framework-free RAG system on pgvector with a 48-case public evaluation suite (retrieval hit@k and MRR, relevance-gate checks, LLM-as-judge answer grading).
 - **AI-assisted development:** Claude Code daily with custom skill files.
 
 ## Arash's machine learning experience
 
 - **Deep learning with PyTorch:** facial attribute classification (pretrained ResNet-18, bidirectional LSTM, multi-head attention, transfer learning on CelebA).
 - **Reinforcement learning:** Reinforcement Learning Playground (Stable-Baselines3, Gymnasium; PPO, DQN and SAC; custom reward shaping and environment wrappers; TensorBoard monitoring).
-- **Graph and hypergraph learning:** EC-h-Louvain research project (Node2Vec, DeepWalk and hyper2vec embeddings, k-means clustering, Louvain and h-Louvain community detection, modularity evaluation).
+- **Graph and hypergraph learning:** EC-h-Louvain research project (Node2Vec, DeepWalk and hyper2vec embeddings, k-means clustering, Louvain community detection started from the clusters, h-Louvain as a separate comparison, modularity evaluation; preliminary results).
 - **Data tooling:** Hugging Face `datasets` with stratified splits.
 - **NLP and NER models, ONNX:** Arash has worked with NLP and named-entity recognition (NER) models and with ONNX model runtimes.
 - **Document processing:** Arash has built document processing for LLM workflows, such as parsing documents and splitting them into chunks; rag-me splits its knowledge base into sections for retrieval.
