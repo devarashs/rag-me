@@ -764,6 +764,7 @@ button.source:hover {
   font-weight: 700;
 }
 
+.privacy-note,
 .footer {
   margin: var(--space-2) var(--space-4) 0;
   color: var(--color-text-muted);
