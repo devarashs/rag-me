@@ -23,6 +23,7 @@
   --glow-1: rgb(99 102 241 / 0.16);
   --glow-2: rgb(139 92 246 / 0.12);
   --composer-bg: rgb(255 255 255 / 0.82);
+  --color-backdrop: rgb(30 34 51 / 0.45);
 
   --space-1: 4px;
   --space-2: 8px;
@@ -77,6 +78,7 @@
     --glow-1: rgb(99 102 241 / 0.18);
     --glow-2: rgb(139 92 246 / 0.12);
     --composer-bg: rgb(26 29 41 / 0.82);
+    --color-backdrop: rgb(0 0 0 / 0.6);
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.2), 0 8px 24px rgb(0 0 0 / 0.25);
     --shadow-float: 0 2px 6px rgb(0 0 0 / 0.25), 0 16px 40px rgb(0 0 0 / 0.35);
     --shadow-accent: 0 6px 16px rgb(139 140 247 / 0.25);
@@ -421,6 +423,26 @@ svg {
   cursor: default;
 }
 
+button.cite {
+  position: relative;
+  min-width: 24px;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* Extends the tap area above and below the chip without making the line taller. */
+button.cite::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--space-1)) 0;
+}
+
+button.cite:hover {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
 /* --- thinking indicator (the only looping animation: a real loading state) --- */
 
 .thinking {
@@ -515,9 +537,26 @@ svg {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
+  width: 100%;
   padding: var(--space-3);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: var(--color-surface-muted);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+button.source {
+  cursor: pointer;
+}
+
+button.source:hover {
+  border-color: var(--color-accent);
+}
+
+.source .cite {
+  cursor: inherit;
 }
 
 .source-number {
@@ -536,6 +575,92 @@ svg {
   display: block;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
+}
+
+/* --- passage dialog ----------------------------------------------------------- */
+
+.passage {
+  width: min(100% - 2 * var(--space-4), 36rem);
+  /* No padding: a click on the dialog element itself then means the backdrop. */
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-float);
+  color: var(--color-text);
+}
+
+.passage[open] {
+  animation: settle-in var(--duration-base) var(--ease-out);
+}
+
+.passage::backdrop {
+  background: var(--color-backdrop);
+}
+
+.passage-content {
+  display: flex;
+  flex-direction: column;
+  max-height: 80dvh;
+}
+
+.passage-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.passage-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.passage-header .source-document {
+  margin: 0;
+}
+
+.passage-close {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.passage-close:hover {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+
+.passage-close svg {
+  width: 20px;
+  height: 20px;
+}
+
+.passage-text {
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The scroll area fills the dialog, so an outline outside it would be cut off. */
+.passage-text:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--radius-lg);
 }
 
 /* --- composer --------------------------------------------------------------------- */

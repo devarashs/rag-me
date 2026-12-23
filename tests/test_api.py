@@ -135,14 +135,39 @@ def test_ask_streams_sources_then_deltas_then_done() -> None:
         ),
         ("delta", {"text": "Arash "}),
         ("delta", {"text": "knows Go [1]."}),
-        ("done", {"grounded": True, "cited": [1]}),
+        (
+            "done",
+            {"grounded": True, "cited": [1], "passages": [{"number": 1, "text": "Body."}]},
+        ),
     ]
 
 
-def test_sources_never_include_section_bodies() -> None:
-    response = ask(make_client(searcher=FakeSearcher([retrieved("a.md#x", 0.9, "SECRET BODY")])))
+def test_only_cited_section_bodies_are_sent_and_only_at_the_end() -> None:
+    sources = [
+        retrieved("a.md#x", 0.9, "FIRST BODY"),
+        retrieved("b.md#y", 0.8, "UNCITED BODY"),
+        retrieved("c.md#z", 0.7, "THIRD BODY"),
+    ]
+    generator = FakeGenerator(["Go [3], TypeScript [1, 3]. Not a source [9]."])
 
-    assert "SECRET BODY" not in response.text
+    response = ask(make_client(searcher=FakeSearcher(sources), generator=generator))
+
+    *earlier_events, (name, done) = parse_sse(response.text)
+    assert name == "done"
+    assert done["passages"] == [
+        {"number": 3, "text": "THIRD BODY"},
+        {"number": 1, "text": "FIRST BODY"},
+    ]
+    assert "BODY" not in json.dumps(earlier_events)
+    assert "UNCITED BODY" not in response.text
+
+
+def test_failed_answer_sends_no_section_bodies() -> None:
+    searcher = FakeSearcher([retrieved("a.md#x", 0.9, "FIRST BODY")])
+
+    response = ask(make_client(searcher=searcher, generator=FailingGenerator()))
+
+    assert "FIRST BODY" not in response.text
 
 
 def test_off_topic_question_streams_the_fixed_refusal() -> None:
@@ -155,7 +180,7 @@ def test_off_topic_question_streams_the_fixed_refusal() -> None:
     assert parse_sse(response.text) == [
         ("sources", {"sources": []}),
         ("delta", {"text": no_answer_message(CONTACT_EMAIL)}),
-        ("done", {"grounded": False, "cited": []}),
+        ("done", {"grounded": False, "cited": [], "passages": []}),
     ]
     assert generator.calls == []
 
