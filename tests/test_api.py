@@ -19,6 +19,7 @@ from rag_me.api import (
     AnsweringOptions,
     ApiDependencies,
     create_app,
+    create_production_app,
     stream_answer_events,
 )
 from rag_me.generation import GeminiGenerator
@@ -62,7 +63,6 @@ def make_client(
     generator=None,
     embedder=None,
     rate_limiter=None,
-    check_database=lambda: None,
     client_ip_header=None,
 ) -> TestClient:
     dependencies = ApiDependencies(
@@ -70,7 +70,6 @@ def make_client(
         generator=generator or FakeGenerator(),
         searcher=searcher or FakeSearcher([retrieved("a.md#go", 0.9), retrieved("b.md#ts", 0.8)]),
         rate_limiter=rate_limiter or FakeRateLimiter(),
-        check_database=check_database,
         answering=AnsweringOptions(top_k=5, min_similarity=0.62, contact_email=CONTACT_EMAIL),
         client_ip_header=client_ip_header,
         clock=lambda: NOW,
@@ -243,7 +242,11 @@ def test_get_is_not_allowed_on_ask() -> None:
 
 @pytest.mark.parametrize(
     ("scope", "detail_fragment"),
-    [("visitor", "wait a few minutes"), ("global", "daily question limit")],
+    [
+        ("visitor", "wait a few minutes"),
+        ("visitor_day", "You have reached today's question limit"),
+        ("global", "daily question limit"),
+    ],
 )
 def test_rate_limited_request_is_a_429_with_retry_after(scope: str, detail_fragment: str) -> None:
     generator = FakeGenerator()
@@ -284,6 +287,34 @@ def test_configured_proxy_header_supplies_the_client_ip(
     ask(client, headers={"x-vercel-forwarded-for": header_value})
 
     assert limiter.calls[0][0] == expected_ip
+
+
+def test_missing_proxy_header_is_logged_without_the_address(caplog) -> None:
+    client = make_client(client_ip_header="x-vercel-forwarded-for")
+
+    ask(client)
+
+    [warning] = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert "x-vercel-forwarded-for" in warning
+    assert "10.0.0.1" not in warning
+
+
+@pytest.mark.parametrize(("header", "warns"), [(None, True), ("x-vercel-forwarded-for", False)])
+def test_startup_warns_when_visitors_may_share_one_limit(
+    header: str | None, warns: bool, monkeypatch, tmp_path, caplog
+) -> None:
+    monkeypatch.chdir(tmp_path)  # no .env here
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("CLIENT_IP_HEADER", raising=False)
+    monkeypatch.setenv("GOOGLE_AI_API_KEY", "fake-key")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db.example.test/rag")
+    monkeypatch.setenv("RATE_LIMIT_HASH_KEY", "x" * 32)
+    if header:
+        monkeypatch.setenv("CLIENT_IP_HEADER", header)
+
+    create_production_app()  # opens no connection until its lifespan starts
+
+    assert any("CLIENT_IP_HEADER is not set" in r.message for r in caplog.records) is warns
 
 
 # --- dependency failures ----------------------------------------------------------
@@ -455,15 +486,12 @@ def test_disconnect_closes_the_answer_before_the_request_ends(
 # --- health -----------------------------------------------------------------------
 
 
-def test_health_is_ok_when_database_answers() -> None:
-    response = make_client().get("/api/health")
+def test_health_answers_without_touching_any_dependency() -> None:
+    limiter = FakeRateLimiter()
+
+    response = make_client(rate_limiter=limiter).get("/api/health")
+
+    assert limiter.calls == []
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-
-
-def test_health_is_503_when_database_is_down() -> None:
-    def broken_check() -> None:
-        raise psycopg.OperationalError("down")
-
-    assert_problem(make_client(check_database=broken_check).get("/api/health"), 503, "Unhealthy")

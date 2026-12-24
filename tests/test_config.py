@@ -19,7 +19,9 @@ CONFIG_VARIABLES = [
     "VISITOR_RATE_LIMIT_REQUESTS",
     "VISITOR_RATE_LIMIT_WINDOW_SECONDS",
     "DAILY_QUESTION_CAP",
+    "VISITOR_DAILY_QUESTION_CAP",
     "CLIENT_IP_HEADER",
+    "VERCEL",
 ]
 
 
@@ -266,3 +268,25 @@ def test_invalid_rate_limits_are_rejected(valid_environment, variable: str, valu
 
     with pytest.raises(ConfigurationError, match=variable):
         load_settings(ApiSettings, _env_file=None)
+
+
+@pytest.mark.parametrize(
+    ("header", "vercel", "expected"),
+    [
+        (None, "1", "x-vercel-forwarded-for"),
+        ("", "1", "x-vercel-forwarded-for"),
+        ("x-real-ip", "1", "x-real-ip"),
+        (None, None, None),
+        (None, "", None),
+    ],
+)
+def test_client_ip_header_defaults_to_vercels_on_vercel(
+    valid_environment, header: str | None, vercel: str | None, expected: str | None
+) -> None:
+    valid_environment.setenv("RATE_LIMIT_HASH_KEY", "x" * 32)
+    if header is not None:
+        valid_environment.setenv("CLIENT_IP_HEADER", header)
+    if vercel is not None:
+        valid_environment.setenv("VERCEL", vercel)
+
+    assert load_settings(ApiSettings, _env_file=None).client_ip_header == expected
