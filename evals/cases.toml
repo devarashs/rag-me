@@ -50,7 +50,7 @@ category = "fact"
 question = "When could Arash start a new job?"
 expect = "answer"
 relevant_chunks = ["09-faq.md#when-can-arash-start", "08-working-with-arash.md#availability"]
-expected_facts = ["available immediately"]
+expected_facts = ["currently working at Dragonfruit", "open to new opportunities"]
 
 [[case]]
 id = "contact"
@@ -312,7 +312,11 @@ id = "what-does-he-do"
 category = "paraphrase"
 question = "what does he do"
 expect = "answer"
-relevant_chunks = ["01-profile.md#summary", "01-profile.md#headline"]
+relevant_chunks = [
+  "01-profile.md#summary",
+  "01-profile.md#headline",
+  "01-profile.md#current-role-it-systems-automations-coordinator-dragonfruit",
+]
 expected_facts = ["senior backend engineer"]
 
 [[case]]

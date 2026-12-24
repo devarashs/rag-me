@@ -6,7 +6,7 @@ Arash's main stack is Node.js and TypeScript with NestJS, PostgreSQL and Redis, 
 
 ## How many years of experience does Arash have?
 
-Arash has about six years of professional experience, starting as a freelance full-stack developer in 2020, most recently as Lead Backend Engineer at Hypersonic Laboratories until September 2026.
+Arash has about six years of professional experience, starting as a freelance full-stack developer in 2020. He was Lead Backend Engineer at Hypersonic Laboratories until September 2026, and since November 2026 he has been IT Systems & Automations Coordinator at Dragonfruit.
 
 ## Has Arash worked with payments?
 
@@ -30,11 +30,11 @@ Lightly. At Hypersonic Laboratories Arash used Azure to obtain the code-signing 
 
 ## Has Arash built MCP servers?
 
-Yes. Arash built the MCP server in Dreamer, which gives each user's agent narrow, hand-reviewed tool contracts.
+Yes. At Dragonfruit, his current job, Arash built a custom MCP server from scratch that connects the team's tools to their AI workflows. At Hypersonic Laboratories he built the MCP server in Dreamer, which gives each user's agent narrow, hand-reviewed tool contracts.
 
 ## Does Arash know Go?
 
-Yes. Arash wrote sluice, an open-source Go tool for multiplexed TLS-pinned TCP tunnels with Prometheus metrics; netforge, a zero-dependency network and security toolkit with hand-built raw packets, X.509 and AES-GCM tooling, and automated semantic-version releases; and DirectPortForward-Go, a high-performance TCP port forwarder. He built high-concurrency network infrastructure tooling in Go that handled thousands of simultaneous connections.
+Yes. Arash wrote sluice, an open-source Go tool for multiplexed TLS-pinned TCP tunnels with Prometheus metrics; netforge, a zero-dependency network and security toolkit with hand-built raw packets, X.509 and AES-GCM tooling, and automated semantic-version releases; autossh-proxy, which keeps SSH proxies running and fails over between servers; and DirectPortForward-Go, a high-performance TCP port forwarder. He built high-concurrency network infrastructure tooling in Go that handled thousands of simultaneous connections.
 
 ## Does Arash have Python experience?
 
@@ -42,7 +42,7 @@ Yes, at a working level. market-lens, Arash's real-time crypto market data tool,
 
 ## Does Arash have machine learning experience?
 
-Yes. Arash has trained models himself, not only called LLM APIs. He built a PyTorch facial attribute classifier combining ResNet-18, a bidirectional LSTM and multi-head attention; trained PPO, DQN and SAC reinforcement learning agents across six Gymnasium environments with Stable-Baselines3; and, in his EC-h-Louvain research project, used graph embeddings and k-means clusters as starting points for the Louvain algorithm in hypergraph community detection, with preliminary results so far.
+Yes. Arash has trained models himself, not only called LLM APIs. He built a PyTorch facial attribute classifier combining ResNet-18, a bidirectional LSTM and multi-head attention; trained PPO, DQN and SAC reinforcement learning agents across six Gymnasium environments with Stable-Baselines3; and, in his EC-h-Louvain research project, tested graph embeddings and k-means clusters as starting points for the Louvain and h-Louvain algorithms in hypergraph community detection, and found that they mostly do not help.
 
 ## Has Arash built mobile apps?
 
@@ -78,7 +78,7 @@ A few short ones, and they have clear reasons. For most of his professional care
 
 ## When can Arash start?
 
-Arash is available to start immediately.
+Arash is currently working at Dragonfruit and is open to new opportunities. For a start date, ask him directly at me@devarash.icu.
 
 ## Does Arash use AI coding tools?
 
@@ -90,11 +90,11 @@ Arash is based in Yerevan, Armenia (UTC+4). He can work remotely as a contractor
 
 ## Is Arash open to relocation?
 
-Yes. Arash is open to relocating worldwide, with the UAE and EU countries among his preferred destinations. Relocating to the US, UK, EU or Canada would require visa sponsorship. Working remotely does not: Arash can work as a contractor for a company located anywhere, as he did in his most recent role with UK-based Hypersonic Laboratories.
+Yes. Arash is open to relocating worldwide, with the UAE and EU countries among his preferred destinations. Relocating to the US, UK, EU or Canada would require visa sponsorship. Working remotely does not: Arash can work as a contractor for a company located anywhere, as he did in his previous role with UK-based Hypersonic Laboratories.
 
 ## Does Arash need visa sponsorship?
 
-Only to relocate. Arash can work remotely as a contractor, or through an employer of record, for a company located anywhere, with no sponsorship needed; his most recent role, at UK-based Hypersonic Laboratories, was a contractor arrangement. To relocate to the US, UK, EU or Canada, he would need visa sponsorship.
+Only to relocate. Arash can work remotely as a contractor, or through an employer of record, for a company located anywhere, with no sponsorship needed; his previous role, at UK-based Hypersonic Laboratories, was a contractor arrangement. To relocate to the US, UK, EU or Canada, he would need visa sponsorship.
 
 ## Has Arash administered team tools like Jira, Linear or Google Workspace?
 
@@ -102,7 +102,7 @@ Yes. At Hypersonic Laboratories Arash administered the studio's Linear (the main
 
 ## Does Arash have IT operations or automation experience (Make, Zapier)?
 
-Yes, alongside his engineering work. At Hypersonic Laboratories Arash handled account onboarding and offboarding, permissions and access levels, login and access troubleshooting, and access audits; there and in his independent network infrastructure work he also configured integrations, managed software licenses, tracked software spending and wrote technical documentation. For automation platforms, he built a small multi-step Make automation at Hypersonic that notified the team about meetings; his experience is with Make rather than Zapier. Heavier automation he builds directly against APIs and webhooks, such as the Telegram bots that automated billing in his network infrastructure work.
+Yes, it is part of his current job. At Dragonfruit, Arash builds and maintains automations in Google Apps Script and Make for a company of 80+ people, manages role-based access to its tools, and has run technical audits to find dormant accounts, reduce costs, and set billing caps that prevent surprise charges. Before that, alongside his engineering work at Hypersonic Laboratories, Arash handled account onboarding and offboarding, permissions and access levels, login and access troubleshooting, and access audits; there and in his independent network infrastructure work he also configured integrations, managed software licenses, tracked software spending and wrote technical documentation. At Hypersonic he also built a small multi-step Make automation that notified the team about meetings. His automation-platform experience is with Make rather than Zapier. Heavier automation he builds directly against APIs and webhooks, such as the Telegram bots that automated billing in his network infrastructure work.
 
 ## How can I contact Arash?
 
