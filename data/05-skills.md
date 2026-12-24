@@ -5,7 +5,7 @@ Each skill lists where Arash actually used it, so answers can point to evidence.
 ## Programming languages Arash uses
 
 - **TypeScript / JavaScript (Node.js):** Arash's primary language for about six years. All Hypersonic backend services, freelance work, and the open-source projects Cubby Server and crypto-dono.
-- **Go:** sluice, netforge, DirectPortForward-Go and the independent network infrastructure tooling. netforge is written on the standard library alone, with no third-party dependencies. Arash has also used the Gin web framework in personal experiments and projects, not in production.
+- **Go:** sluice, netforge, autossh-proxy, DirectPortForward-Go and the independent network infrastructure tooling. netforge is written on the standard library alone, with no third-party dependencies. Arash has also used the Gin web framework in personal experiments and projects, not in production.
 - **Python:** working level. market-lens (asyncio, real-time ingestion), and machine learning and research work: EC-h-Louvain, the Reinforcement Learning Playground and facial attribute classification.
 - **SQL:** daily use with PostgreSQL, including recursive CTEs and query optimisation.
 - **Kotlin:** the native Android SSH/SFTP module in Cubby Drive Client.
@@ -57,9 +57,9 @@ Each skill lists where Arash actually used it, so answers can point to evidence.
 
 - **Team and project tools:** at Hypersonic Laboratories, Arash administered Linear (the main tracker, used heavily), Jira, Trello and Perforce: projects, workflows, members and access.
 - **Google Workspace, Notion and a team password manager:** Arash has administered Google Workspace (users, access and settings), Notion (workspace structure, members and permissions) and a team password manager (shared vaults and team access) at Hypersonic Laboratories, in his independent network infrastructure work, as a freelancer and in his own projects.
-- **Accounts and access:** at Hypersonic, Arash created and deactivated user accounts for onboarding and offboarding, managed permissions and access levels, troubleshot login and access issues, and conducted access audits.
+- **Accounts and access:** at Hypersonic, Arash created and deactivated user accounts for onboarding and offboarding, managed permissions and access levels, troubleshot login and access issues, and conducted access audits. At Dragonfruit, he manages role-based access to the company's tools and has run technical audits to find dormant accounts, reduce costs, and set billing caps that prevent surprise charges.
 - **Integrations, licenses and documentation:** at Hypersonic and in his independent network infrastructure work, Arash configured integrations, managed software licenses, tracked software spending and wrote technical documentation.
-- **Automation platforms:** at Hypersonic, Arash built a small multi-step Make automation that notified the team about meetings. His automation-platform experience is with Make rather than Zapier; heavier automation he builds directly against APIs and webhooks, such as Telegram bots for automated billing and game-server provisioning through the OVH APIs.
+- **Automation platforms:** at Dragonfruit, his current job, Arash builds and maintains automations in Google Apps Script and Make for a company of 80+ people. Earlier, at Hypersonic, he built a small multi-step Make automation that notified the team about meetings. His automation-platform experience is with Make rather than Zapier; heavier automation he builds directly against APIs and webhooks, such as Telegram bots for automated billing and game-server provisioning through the OVH APIs.
 - **ClickUp:** Arash has used ClickUp as a regular user, not as an administrator.
 
 ## Arash's authentication and security experience
@@ -80,7 +80,7 @@ Each skill lists where Arash actually used it, so answers can point to evidence.
 
 - **LLM integration and model routing:** OpenRouter in Dreamer; Alibaba Cloud Qwen realtime for voice in Hypersonic's multi-agent harness; Gemini in rag-me.
 - **Multi-agent systems:** worked on Hypersonic's unreleased internal harness for multiple AI agents that each have their own skills.
-- **MCP servers and tool design:** Dreamer's per-user MCP server.
+- **MCP servers and tool design:** a custom MCP server built from scratch at Dragonfruit, which connects the team's tools to their AI workflows; Dreamer's per-user MCP server at Hypersonic.
 - **Sandboxed agent execution:** Cloudflare Sandbox per user in Dreamer.
 - **Image and 3D generation APIs:** Meshy in Dreamer.
 - **Usage-based AI billing:** Dreamer.
@@ -95,7 +95,7 @@ Each skill lists where Arash actually used it, so answers can point to evidence.
 
 - **Deep learning with PyTorch:** facial attribute classification (pretrained ResNet-18, bidirectional LSTM, multi-head attention, transfer learning on CelebA).
 - **Reinforcement learning:** Reinforcement Learning Playground (Stable-Baselines3, Gymnasium; PPO, DQN and SAC; custom reward shaping and environment wrappers; TensorBoard monitoring).
-- **Graph and hypergraph learning:** EC-h-Louvain research project (Node2Vec, DeepWalk and hyper2vec embeddings, k-means clustering, Louvain community detection started from the clusters, h-Louvain as a separate comparison, modularity evaluation; preliminary results).
+- **Graph and hypergraph learning:** EC-h-Louvain research project (Node2Vec, DeepWalk and hyper2vec embeddings, k-means clustering, Louvain and his own h-Louvain implementation started from the clusters, modularity evaluation with repeated seeded runs; the result is that these starts mostly do not help).
 - **Data tooling:** Hugging Face `datasets` with stratified splits.
 - **NLP and NER models, ONNX:** Arash has worked with NLP and named-entity recognition (NER) models and with ONNX model runtimes.
 - **Document processing:** Arash has built document processing for LLM workflows, such as parsing documents and splitting them into chunks; rag-me splits its knowledge base into sections for retrieval.

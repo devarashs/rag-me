@@ -2,19 +2,31 @@
 
 ## sluice (Go, open source)
 
-sluice is Arash's open-source TCP tunnelling tool written in Go, a single binary with three modes: a plain port forwarder, an encrypted TLS hop between two hosts, and reverse tunnels that expose services behind NAT through a public host. The TLS hop and the reverse tunnels use certificate pinning, and a reverse tunnel multiplexes many connections over one TLS session. Every mode has connection and per-client rate limits, a graceful drain on shutdown, and Prometheus metrics for connections, bytes relayed and failures. sluice is pre-release software. sluice shows Arash's work on networking, concurrency in Go, and observability.
+sluice is Arash's open-source TCP tunnelling tool written in Go, a single binary with three modes: a plain port forwarder, an encrypted TLS hop between two hosts, and reverse tunnels that expose services behind NAT through a public host. The TLS hop and the reverse tunnels use certificate pinning, and a reverse tunnel multiplexes many connections over one TLS session. Every mode has configurable connection limits, a graceful drain on shutdown, and Prometheus metrics for connections, bytes relayed and failures. New connections can also be rate limited per client address.
+
+The current release is v0.1.1 (December 2026); the project still calls itself pre-release. It added PROXY protocol v2, so the plain forwarder and the receiving end of the TLS hop can tell a backend the address of the client that connected to them. On a reverse tunnel server, the connection cap and the per-client rate limit now cover the whole server, across all public ports, instead of each port separately. sluice shows Arash's work on networking, concurrency in Go, and observability.
 
 Repository: https://github.com/devarashs/sluice
 
 ## netforge (Go, open source)
 
-netforge is Arash's open-source network and security toolkit: a single Go binary with zero third-party dependencies, built entirely on the Go standard library. It has four tool groups: `stress` for authorized load and resilience testing of infrastructure you own (HTTP, TCP, UDP, ICMP and raw SYN), `cert` for generating and inspecting X.509 certificates (self-signed CAs and leaf certificates with RSA, ECDSA or Ed25519 keys), `crypto` for hashing, secure random, AES-256-GCM passphrase encryption and RSA-OAEP, and `net` for read-only diagnostics such as port scanning, latency checks, uptime monitoring and DNS lookups.
+netforge is Arash's open-source network and security toolkit: a single Go binary with zero third-party dependencies, built entirely on the Go standard library. It has five tool groups: `stress` for authorized load and resilience testing of infrastructure you own (HTTP, TCP, UDP, ICMP and raw SYN), `cert` for generating and inspecting X.509 certificates (self-signed CAs and leaf certificates with RSA, ECDSA or Ed25519 keys), `tls` for inspecting the TLS that your own servers present, `crypto` for hashing, secure random, AES-256-GCM passphrase encryption and RSA-OAEP, and `net` for read-only diagnostics such as port scanning, latency checks, uptime monitoring and DNS lookups.
+
+The `tls` commands arrived in v0.3.0 (December 2026). `tls connect` shows a server's TLS version, cipher suite and certificate chain, and whether the certificate verifies. `tls expiry` lists the days left on the certificates of several servers and exits with an error code when one is close to expiring, so it can run from cron.
 
 Arash built netforge to understand network tooling at a low level rather than through a library. He assembled IPv4 and TCP headers byte by byte with their one's-complement checksums and sent raw SYN segments through a raw socket, implemented PBKDF2 key derivation on top of HMAC himself, and wrote a small command-tree CLI framework. The load-testing commands refuse to run without an explicit authorization flag and never spoof source addresses.
 
-netforge's releases are fully automated: every push to main runs CI (gofmt, go vet, race-enabled tests, build), and a green run computes the next semantic version from Conventional Commit messages and publishes cross-compiled binaries for Linux and macOS (amd64 and arm64) and Windows (amd64), with checksums.
+netforge's releases are fully automated: every push to main runs CI on Linux, macOS and Windows (gofmt, go vet, race-enabled tests, build). A separate release workflow repeats go vet and the tests, computes the next semantic version from Conventional Commit messages, and publishes cross-compiled binaries for Linux and macOS (amd64 and arm64) and Windows (amd64), with checksums.
 
 Repository: https://github.com/devarashs/netforge
+
+## autossh-proxy (Go and Bash, open source)
+
+autossh-proxy is Arash's open-source tool for keeping SSH SOCKS5 proxies running through your own server. It began as an interactive Bash script (`start.sh`) that manages `autossh`. It now also has a Go version, a single program with no dependencies outside the standard library that runs the system's own `ssh`. The Go version is ready to try and is meant to replace the script; it supports Linux.
+
+In the Go version, one supervisor process per tunnel starts `ssh`, checks that the proxy really answers, and restarts it with increasing delays. A profile can list several servers: when one fails, the next takes over on the same local address. An optional check page detects a server that is connected but has no internet access. After a server's key changes, only servers whose keys are already recorded can take over. It also has JSON output and exit codes for scripts, a systemd user unit, and an import of the script's profiles. Its tests include end-to-end runs against real `sshd` servers. autossh-proxy shows Arash's work on process supervision, failover and SSH.
+
+Repository: https://github.com/devarashs/autossh-proxy
 
 ## DirectPortForward-Go (Go, open source)
 
@@ -32,7 +44,11 @@ Repository: https://github.com/devarashs/market-lens
 
 crypto-dono is Arash's open-source, self-hosted service for crypto donations on live streams. A viewer donates on the streamer's own page and pays through NOWPayments' hosted checkout, and the donation appears as an alert in OBS, optionally read aloud with the Piper text-to-speech engine. It also shows Twitch and Kick events such as follows and subscriptions in the same overlay, and has a paid soundboard, a donor leaderboard, message filtering and an admin page. It is built for one streamer per installation.
 
-Every payment webhook's HMAC-SHA512 signature is verified before it is trusted, and a payment is recorded only once however often the webhook is retried. Alerts reach OBS over Server-Sent Events, and alerts missed while OBS was closed are replayed. crypto-dono is built with TypeScript on Node.js 24, Fastify, Zod and SQLite, ships as a Docker image with Docker Compose, and has a Vitest suite that runs in CI.
+Every payment webhook's HMAC-SHA512 signature is verified before it is trusted, and a payment is recorded only once however often the webhook is retried. A payments ledger keeps one row per payment, so a donation counts for the amount actually received: several payments for one donation are added up, and refunded ones are left out again. The service also asks NOWPayments about unfinished payments, which recovers most missed webhooks.
+
+Alerts reach OBS over Server-Sent Events. Alerts that no overlay has shown yet wait in the database, so they survive a closed OBS and a restart of the service, for up to a day for donations and an hour for platform events by default. The streamer can also show a donation goal as an overlay with a progress bar, and export the whole donation history as a CSV file.
+
+crypto-dono is built with TypeScript on Node.js 24, Fastify, Zod and SQLite, ships as a Docker image with Docker Compose, and has a Vitest suite that runs in CI.
 
 Repository: https://github.com/devarashs/crypto-dono
 
@@ -52,7 +68,9 @@ Repository: https://github.com/ZeroNode-Labs/cubby-drive-client
 
 ## EC-h-Louvain: hypergraph community detection (Python, research)
 
-EC-h-Louvain is Arash's open-source research project on community detection in hypergraphs. It embeds the hypergraph into a vector space (with Node2Vec, DeepWalk and hyper2vec), clusters the embeddings with k-means, and uses those clusters as the starting communities for the Louvain algorithm on a graph built from the hypergraph. Plain Louvain and h-Louvain, which works on the hypergraph directly, are run separately for comparison. Starting h-Louvain itself from the clusters is the idea behind the project's name, but it is not implemented. The results in the repository are preliminary, so they do not yet show whether the approach improves community detection.
+EC-h-Louvain is Arash's open-source research project on community detection in hypergraphs. It embeds the hypergraph into a vector space (with Node2Vec, DeepWalk and hyper2vec), clusters the embeddings with k-means, and uses those clusters as the starting communities for two algorithms: Louvain on a graph built from the hypergraph, and h-Louvain, which works on the hypergraph directly. Starting h-Louvain from the clusters is the idea behind the project's name. Arash's repository has its own h-Louvain for this, written from the published paper.
+
+The idea was tested on three datasets, with 30 runs per variant and a plan written before the runs. The result is mostly negative: starting from embedding clusters usually gives lower modularity than starting from single nodes. With more starting clusters it helps h-Louvain on one of the three datasets, but a later check found that a much cheaper start does about as well there. It is a personal project, not published research.
 
 Repository: https://github.com/devarashs/EC-h-Louvain
 

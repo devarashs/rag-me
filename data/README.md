@@ -12,10 +12,10 @@ what you would publish on your own website.**
 
 | File | What it covers |
 |---|---|
-| 01-profile.md | Who Arash is, headline summary, contact links, career timeline, target roles |
+| 01-profile.md | Who Arash is, current role at Dragonfruit (since Nov 2026), headline summary, contact links, career timeline, target roles |
 | 02-experience-hypersonic.md | Lead Backend Engineer at Hypersonic Laboratories (Jun 2025 – Sep 2026) |
 | 03-experience-earlier.md | Independent network infrastructure work, freelance full-stack, education |
-| 04-projects.md | sluice, netforge, DirectPortForward-Go, market-lens, crypto-dono, Cubby Server, Cubby Drive Client, EC-h-Louvain, RL Playground, facial attribute classification, e-Vision, Nodeeweb, Helix |
+| 04-projects.md | sluice, netforge, autossh-proxy, DirectPortForward-Go, market-lens, crypto-dono, Cubby Server, Cubby Drive Client, EC-h-Louvain, RL Playground, facial attribute classification, e-Vision, Nodeeweb, Helix |
 | 05-skills.md | Skills by area, with where each was used, and honest gaps |
 | 06-stories.md | Detailed engineering stories (situation, decision, result) |
 | 07-ai-engineering.md | How Arash builds AI products and uses AI tools day to day |
