@@ -53,6 +53,7 @@ flowchart LR
    approximate index). Keyword search scores Postgres full-text matches with
    BM25, so a name mentioned once, such as a tool inside a long section, still
    finds its section; words found in most sections, like "Arash", are ignored.
+   The closest section by meaning always keeps a place in the results.
    On the evaluation suite this raised hit@5 from 0.92 to 0.96 and fixed every
    single-mention tool lookup.
 4. **Relevance gate.** If even the best match is below 0.62 similarity, the bot

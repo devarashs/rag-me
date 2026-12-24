@@ -59,7 +59,10 @@ class ChunkSearcher(Protocol):
     def search(
         self, question: str, query_embedding: Sequence[float], limit: int
     ) -> list[RetrievedChunk]:
-        """Return up to `limit` chunks, best first, each with its cosine similarity."""
+        """Return up to `limit` chunks, best first, each with its cosine similarity.
+
+        The most similar chunk is always among them: the relevance gate needs it.
+        """
         ...
 
 
@@ -88,6 +91,11 @@ _MAX_TERM_DOCUMENT_FRACTION = 0.15
 # One round trip: vector top-N and BM25 keyword top-N, fused by reciprocal rank,
 # returned with every result's real cosine similarity (keyword-only results
 # included) so the relevance gate keeps working on vector scores.
+#
+# The best vector match always gets a place. A section found by one search scores at
+# most 1/61, and one found by both at least 2/80, so a few of the latter would
+# otherwise push it out: the model would miss the closest section, and the gate would
+# judge the question by a lower similarity than the corpus has.
 #
 # Postgres full-text search has no built-in BM25 (ts_rank ignores how common a
 # word is), so BM25 is computed here from the tsvector's own term positions.
@@ -150,16 +158,27 @@ vector_ranked AS (
 ),
 fused AS (
     SELECT chunk_id,
+           coalesce(vector_rank = 1, false) AS is_best_vector_match,
            coalesce(1.0 / (%(rrf_k)s + vector_ranked.vector_rank), 0)
            + coalesce(1.0 / (%(rrf_k)s + keyword_ranked.keyword_rank), 0) AS fused_score
     FROM vector_ranked
     FULL OUTER JOIN keyword_ranked USING (chunk_id)
+),
+placed AS (
+    SELECT chunk.*,
+           1 - (chunk.embedding <=> %(query)s) AS similarity,
+           fused.is_best_vector_match,
+           row_number() OVER (
+               ORDER BY fused.fused_score DESC, chunk.embedding <=> %(query)s, chunk.chunk_id
+           ) AS place
+    FROM fused
+    JOIN knowledge_chunks AS chunk USING (chunk_id)
 )
-SELECT chunk.chunk_id, chunk.source_path, chunk.document_title, chunk.section_heading,
-       chunk.body, 1 - (chunk.embedding <=> %(query)s) AS similarity
-FROM fused
-JOIN knowledge_chunks AS chunk USING (chunk_id)
-ORDER BY fused.fused_score DESC, similarity DESC, chunk.chunk_id
+SELECT chunk_id, source_path, document_title, section_heading, body, similarity
+FROM placed
+-- The best vector match moves up to the last returned place if it ranked below it.
+ORDER BY CASE WHEN is_best_vector_match THEN least(place, %(limit)s) ELSE place END,
+         is_best_vector_match DESC
 LIMIT %(limit)s
 """
 
@@ -202,6 +221,9 @@ class PostgresChunkStore:
         Hybrid (default): vector and BM25 keyword rankings fused by reciprocal
         rank, so an exact term mentioned once (a tool name, say) still finds its
         section even when the section's embedding is dominated by other topics.
+        The closest section by vector is always included, in the last place if
+        its fused rank is lower, so the highest similarity among the results is
+        the highest in the corpus.
         Vector only: cosine distance alone.
 
         Every result carries its cosine similarity to `query_embedding`;
