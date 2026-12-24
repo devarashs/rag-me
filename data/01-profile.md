@@ -2,11 +2,11 @@
 
 ## Summary
 
-Arash Salehkhah is a senior backend engineer with about six years of professional experience, working mainly in Node.js and TypeScript (NestJS), with Go for networking and systems tools. He most recently worked as Lead Backend Engineer at Hypersonic Laboratories (June 2025 to September 2026), where he led the backend for a live real-money gaming platform: real-money payment systems, a package registry, a game launcher with delta patching, the reliability layer, and an AI world-building product called Dreamer.
+Arash Salehkhah is a senior backend engineer with about six years of professional experience, working mainly in Node.js and TypeScript (NestJS), with Go for networking and systems tools. He most recently worked as Lead Backend Engineer at Hypersonic Laboratories (June 2025 to September 2026), where he led the backend for a live gaming platform with real-money payments: its payment systems, a package registry, a game launcher with delta patching, the reliability layer, and an AI world-building product called Dreamer.
 
 Arash's strongest areas are payments and money correctness (idempotency, escrow, reconciliation), reliability of distributed services, high-volume network traffic, and shipping AI products with proper guardrails and cost control. He is comfortable owning a backend end to end: system design, database performance, CI/CD and on-call.
 
-Outside his roles, Arash publishes open-source work: Go networking and security tools (sluice, netforge, DirectPortForward-Go), the self-hosted Cubby storage server and its React Native/Kotlin mobile client, and machine learning research in Python, including research on hypergraph community detection.
+Outside his roles, Arash publishes open-source work: Go networking and security tools (sluice, netforge, DirectPortForward-Go), the self-hosted Cubby storage server and its React Native/Kotlin mobile client, crypto-dono (self-hosted crypto donations for live streams, in TypeScript), and machine learning research in Python, including research on hypergraph community detection.
 
 ## Headline
 

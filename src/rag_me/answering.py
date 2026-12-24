@@ -16,7 +16,8 @@ The pipeline, and why each step exists:
 """
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator as PythonGenerator
+from collections.abc import Sequence
 from dataclasses import dataclass
 from html import escape
 
@@ -47,7 +48,7 @@ or a short list.
 
 
 class InvalidQuestionError(ValueError):
-    """Raised when a question is empty or too long. The message is safe to show."""
+    """Raised when a question is empty, too long or unreadable. The message is safe to show."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,13 +58,17 @@ class AnswerStream:
     Attributes:
         sources: The retrieved sections, in the order numbered in the prompt:
             `sources[0]` is [1]. Empty when the relevance gate refused.
-        text_pieces: The answer text, streamed. Consume it once.
+        text_pieces: The answer text, streamed. Consume it once, and close it
+            to stop early.
         is_grounded: False when the gate refused and no model was called.
+        top_similarity: The best similarity found, which the gate decided on,
+            also when it refused. None if nothing was retrieved.
     """
 
     sources: list[RetrievedChunk]
-    text_pieces: Iterator[str]
+    text_pieces: PythonGenerator[str]
     is_grounded: bool
+    top_similarity: float | None
 
 
 def answer_question(
@@ -85,7 +90,7 @@ def answer_question(
         contact_email: Offered when the question cannot be answered.
 
     Raises:
-        InvalidQuestionError: If the question is blank or over MAX_QUESTION_LENGTH.
+        InvalidQuestionError: See `normalize_question`.
     """
     normalized_question = normalize_question(question)
     retrieved = searcher.search(
@@ -94,11 +99,13 @@ def answer_question(
 
     # The best similarity, not the first result's: hybrid search ranks by fused
     # keyword and vector rank, so the most similar section need not come first.
-    if not retrieved or max(source.similarity for source in retrieved) < min_similarity:
+    top_similarity = max((source.similarity for source in retrieved), default=None)
+    if top_similarity is None or top_similarity < min_similarity:
         return AnswerStream(
             sources=[],
-            text_pieces=iter([no_answer_message(contact_email)]),
+            text_pieces=(message for message in [no_answer_message(contact_email)]),
             is_grounded=False,
+            top_similarity=top_similarity,
         )
 
     return AnswerStream(
@@ -108,6 +115,7 @@ def answer_question(
             prompt=build_prompt(normalized_question, retrieved),
         ),
         is_grounded=True,
+        top_similarity=top_similarity,
     )
 
 
@@ -115,9 +123,13 @@ def normalize_question(question: str) -> str:
     """Collapse whitespace and enforce length limits.
 
     Raises:
-        InvalidQuestionError: If nothing is left, or more than MAX_QUESTION_LENGTH
-            characters remain.
+        InvalidQuestionError: If nothing is left, more than MAX_QUESTION_LENGTH
+            characters remain, or there is a NUL character.
     """
+    # Postgres text cannot hold NUL, so the search would fail after the question
+    # had already been counted and embedded.
+    if "\x00" in question:
+        raise InvalidQuestionError("Question contains an unsupported character.")
     normalized = " ".join(question.split())
     if not normalized:
         raise InvalidQuestionError("Question is empty.")

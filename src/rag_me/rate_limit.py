@@ -1,4 +1,5 @@
-"""Fixed-window rate limiting in Postgres: per visitor, and a global daily cap.
+"""Fixed-window rate limiting in Postgres: per visitor (short window and per day),
+and a global daily cap.
 
 Why limit at all: every question spends Gemini free-tier quota (one embedding
 and one generation call). Without a cap, one script could exhaust the day's
@@ -19,6 +20,7 @@ possible IPv4 address, which a plain hash would allow.
 
 import hashlib
 import hmac
+import ipaddress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
@@ -27,6 +29,9 @@ import psycopg
 
 GLOBAL_BUCKET_KEY = "global"
 _COUNTER_RETENTION = timedelta(days=2)
+_SECONDS_PER_DAY = 86_400
+# One IPv6 customer normally controls at least a whole /64.
+_IPV6_VISITOR_PREFIX_LENGTH = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +57,7 @@ class RateLimitDecision:
     """
 
     allowed: bool
-    exceeded_scope: Literal["visitor", "global"] | None
+    exceeded_scope: Literal["visitor", "visitor_day", "global"] | None
     retry_after_seconds: int
 
 
@@ -83,9 +88,29 @@ def seconds_until_window_ends(now: datetime, window_seconds: int) -> int:
     return max(1, int((window_end - now).total_seconds() + 0.999))
 
 
+def visitor_network(client_ip: str) -> str:
+    """The part of an address that identifies one visitor.
+
+    An IPv4 address as is, including one written as IPv6 (`::ffff:203.0.113.7`),
+    and the /64 network of any other IPv6 address. Text that is not an address,
+    such as "unknown", is returned unchanged.
+    """
+    try:
+        address = ipaddress.ip_address(client_ip)
+    except ValueError:
+        return client_ip
+    if isinstance(address, ipaddress.IPv4Address):
+        return str(address)
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    # From the integer, because an address may carry a zone ("fe80::1%eth0").
+    return str(ipaddress.ip_network((int(address), _IPV6_VISITOR_PREFIX_LENGTH), strict=False))
+
+
 def visitor_bucket_key(client_ip: str, hash_key: bytes) -> str:
-    """Bucket key for one visitor: an HMAC-SHA256 of the IP, never the IP itself."""
-    digest = hmac.new(hash_key, client_ip.encode("utf-8"), hashlib.sha256).hexdigest()
+    """Bucket key for one visitor: an HMAC-SHA256 of the network, never the IP itself."""
+    network = visitor_network(client_ip)
+    digest = hmac.new(hash_key, network.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"visitor:{digest}"
 
 
@@ -94,7 +119,8 @@ class PostgresRateLimiter:
 
     Args:
         connection: Autocommit psycopg connection; borrowed for one call only.
-        visitor_policy: Limit per visitor IP.
+        visitor_policy: Limit per visitor in a short window.
+        visitor_daily_cap: Limit per visitor per UTC day.
         global_policy: Limit across all visitors (normally a daily cap).
         hash_key: Secret used to HMAC visitor IPs.
     """
@@ -103,6 +129,7 @@ class PostgresRateLimiter:
         self,
         connection: psycopg.Connection,
         visitor_policy: RateLimitPolicy,
+        visitor_daily_cap: int,
         global_policy: RateLimitPolicy,
         hash_key: bytes,
     ) -> None:
@@ -110,42 +137,36 @@ class PostgresRateLimiter:
             raise ValueError("hash_key must not be empty")
         self._connection = connection
         self._visitor_policy = visitor_policy
+        self._visitor_daily_policy = RateLimitPolicy(visitor_daily_cap, _SECONDS_PER_DAY)
         self._global_policy = global_policy
         self._hash_key = hash_key
 
     def check_and_count(self, client_ip: str, now: datetime) -> RateLimitDecision:
-        """Count this request against the visitor limit, then the global one.
+        """Count this request against the visitor's limits, then the global one.
 
-        A request refused by the visitor limit is not counted globally, so one
+        A request refused by a visitor limit is not counted globally, so one
         visitor hammering the API cannot use up everyone's daily allowance.
-        Refused requests do still count against their own visitor window, which
-        keeps a client that ignores 429s refused.
+        Refused requests do still count against the limit that refused them,
+        which keeps a client that ignores 429s refused.
         """
+        visitor_key = visitor_bucket_key(client_ip, self._hash_key)
+        # The daily counter has its own key: at midnight both windows start at
+        # the same moment, and a shared key would count each question twice.
+        limits: list[tuple[Literal["visitor", "visitor_day", "global"], str, RateLimitPolicy]] = [
+            ("visitor", visitor_key, self._visitor_policy),
+            ("visitor_day", f"day:{visitor_key}", self._visitor_daily_policy),
+            ("global", GLOBAL_BUCKET_KEY, self._global_policy),
+        ]
         with self._connection.transaction():
             self._delete_expired_counters(now)
-            visitor_count = self._increment(
-                visitor_bucket_key(client_ip, self._hash_key),
-                window_start(now, self._visitor_policy.window_seconds),
-            )
-            if visitor_count > self._visitor_policy.max_requests:
-                return RateLimitDecision(
-                    allowed=False,
-                    exceeded_scope="visitor",
-                    retry_after_seconds=seconds_until_window_ends(
-                        now, self._visitor_policy.window_seconds
-                    ),
-                )
-            global_count = self._increment(
-                GLOBAL_BUCKET_KEY, window_start(now, self._global_policy.window_seconds)
-            )
-            if global_count > self._global_policy.max_requests:
-                return RateLimitDecision(
-                    allowed=False,
-                    exceeded_scope="global",
-                    retry_after_seconds=seconds_until_window_ends(
-                        now, self._global_policy.window_seconds
-                    ),
-                )
+            for scope, bucket_key, policy in limits:
+                count = self._increment(bucket_key, window_start(now, policy.window_seconds))
+                if count > policy.max_requests:
+                    return RateLimitDecision(
+                        allowed=False,
+                        exceeded_scope=scope,
+                        retry_after_seconds=seconds_until_window_ends(now, policy.window_seconds),
+                    )
         return ALLOWED
 
     def _increment(self, bucket_key: str, bucket_window_start: datetime) -> int:

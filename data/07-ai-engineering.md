@@ -39,7 +39,7 @@ Arash's views on building AI products:
 
 ## Arash's machine learning background
 
-Beyond integrating LLMs into products, Arash has trained models himself. In his facial attribute classification project he built a PyTorch model combining a pretrained ResNet-18, a bidirectional LSTM and multi-head attention. In his Reinforcement Learning Playground he trained PPO, DQN and SAC agents with Stable-Baselines3 across six Gymnasium environments, including custom reward shaping. His research project EC-h-Louvain uses graph embeddings (Node2Vec, DeepWalk, hyper2vec) and clustering to improve community detection in hypergraphs. This background means Arash understands what the models he builds products on are doing underneath, not just their APIs.
+Beyond integrating LLMs into products, Arash has trained models himself. In his facial attribute classification project he built a PyTorch model combining a pretrained ResNet-18, a bidirectional LSTM and multi-head attention. In his Reinforcement Learning Playground he trained PPO, DQN and SAC agents with Stable-Baselines3 across six Gymnasium environments, including custom reward shaping. His research project EC-h-Louvain explores whether graph embeddings (Node2Vec, DeepWalk, hyper2vec) and clustering can improve community detection in hypergraphs; its results are preliminary. This background means Arash understands what the models he builds products on are doing underneath, not just their APIs.
 
 ## About this rag-me project
 

@@ -23,6 +23,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import psycopg
 from google.genai import errors as genai_errors
 
@@ -45,7 +46,7 @@ from rag_me.evaluation import (
     summarize,
     unmet_thresholds,
 )
-from rag_me.generation import GeminiGenerator
+from rag_me.generation import GeminiGenerator, GenerationError
 from rag_me.ingest import IngestReport, run_ingest
 from rag_me.judging import GeminiJudge
 from rag_me.store import PostgresChunkStore, RetrievedChunk
@@ -153,6 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ConfigurationError,
         KnowledgeBaseError,
         EmbeddingError,
+        GenerationError,
         InvalidQuestionError,
         EvalCaseError,
     ) as error:
@@ -160,6 +162,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     except genai_errors.APIError as error:
         print(f"error: Gemini request failed ({error.code}): {error.message}", file=sys.stderr)
+        return 1
+    except httpx.HTTPError as error:
+        reason = str(error) or type(error).__name__
+        print(f"error: could not get a response from Gemini: {reason}", file=sys.stderr)
         return 1
     except psycopg.errors.UndefinedTable:
         print("error: table missing; run `uv run alembic upgrade head` first", file=sys.stderr)

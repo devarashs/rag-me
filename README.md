@@ -66,8 +66,9 @@ flowchart LR
    `[n]`, decline when the sources do not cover the question, and ignore
    instructions inside the question.
 6. **Streaming.** `POST /api/ask` returns Server-Sent Events: the sources first,
-   then the answer as it is generated, then the cited source numbers. The page
-   turns each `[n]` into a chip linked to its source.
+   then the answer as it is generated, then the sections it cited. The page
+   turns each `[n]` into a button that opens the cited passage, so every
+   citation can be checked against the text it came from.
 
 ## Evaluation
 
@@ -137,14 +138,27 @@ Set in `.env` locally or as environment variables in production. See
 | `GOOGLE_AI_API_KEY` | yes | |
 | `DATABASE_URL` | yes | |
 | `RATE_LIMIT_HASH_KEY` | API only | |
-| `CLIENT_IP_HEADER` | on Vercel: `x-vercel-forwarded-for` | socket address |
+| `CLIENT_IP_HEADER` | behind a proxy; on Vercel: `x-vercel-forwarded-for` | socket address |
 | `GENERATION_MODEL` | | `gemini-3.1-flash-lite` |
 | `EMBEDDING_MODEL` | | `gemini-embedding-2` |
 | `MIN_SIMILARITY` | | `0.62` |
 | `RETRIEVAL_TOP_K` | | `5` |
 | `HYBRID_SEARCH` | | `true` (`false` = vector only, for comparison) |
 | `VISITOR_RATE_LIMIT_REQUESTS` / `_WINDOW_SECONDS` | | 10 per 600 s |
+| `VISITOR_DAILY_QUESTION_CAP` | | `20` |
 | `DAILY_QUESTION_CAP` | | `200` |
+
+### Deploying on Vercel
+
+The visitor limits need the visitor's real address. Behind a proxy without
+`CLIENT_IP_HEADER`, all visitors would share one limit.
+
+- **Before deploying**, set this in the project's environment variables for Production:
+  `CLIENT_IP_HEADER=x-vercel-forwarded-for`. The app falls back to that header by
+  itself only if the project exposes Vercel's system environment variables, so do
+  not rely on it.
+- **After deploying**, ask one question and check that the function logs contain
+  neither `CLIENT_IP_HEADER is not set` nor `request without the ... header`.
 
 ### Tests
 
@@ -171,22 +185,48 @@ event: sources   data: {"sources": [{"number": 1, "chunk_id": "...", "title": ".
                                      "document_title": "...", "section_heading": "...",
                                      "similarity": 0.87}]}
 event: delta     data: {"text": "Yes, Arash ..."}          (repeated)
-event: done      data: {"grounded": true, "cited": [1, 3]}
+event: done      data: {"grounded": true, "cited": [1, 3],
+                       "passages": [{"number": 1, "text": "..."}, ...]}
 ```
 
-If generation fails after streaming has started, an `error` event replaces
-`done`. Errors before streaming are
+`passages` holds the text of the cited sections only. No endpoint returns a
+section by id.
+
+If generation fails after streaming has started, or the model returns no text or
+stops early, an `error` event replaces `done`. Errors before streaming are
 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details: `422` for an
 invalid question, `429` with `Retry-After` when rate limited, `503` when a
-dependency is down. `GET /api/health` checks that the database is reachable.
+dependency is down. `GET /api/health` checks that the app is running.
+
+## What happens to your question
+
+- **It goes to Google.** The server sends your question to Google's Gemini API,
+  first to search my notes and then, if they are relevant, together with the
+  matching sections to write the answer. Your IP address is not sent with it.
+- **Google may use it.** This project uses the free tier. Under the
+  [Gemini API terms](https://aistudio.google.com/docs/terms) for unpaid services
+  (effective March 23, 2026), Google uses the questions and answers to provide,
+  improve and develop its products and machine learning. Human reviewers may read
+  them, after Google has disconnected them from my account, API key and project.
+  Those terms say not to submit sensitive, confidential or personal information,
+  so please leave it out of your question.
+- **This app does not store it.** Questions and answers are not written to its
+  database or its logs. Google's own retention is up to Google.
+- **Your IP address** reaches Vercel, which hosts the site, with every request.
+  Vercel passes it to this app. To limit how many questions one
+  visitor can ask, the app keeps a counter under a keyed hash of the address, not
+  the address itself. A counter is deleted when the next question arrives after it
+  is two days old, so it can stay longer while nobody uses the site.
+- **The page loads its font from Google Fonts**, so your browser also contacts
+  Google directly, which shows Google your IP address.
 
 ## Security and privacy
 
 - **Rate limits** stop one visitor from spending the free model quota for
-  everyone: 10 questions per visitor per 10 minutes and 200 per day overall,
-  counted atomically in Postgres.
+  everyone: 10 questions per visitor per 10 minutes, 20 per visitor per day and
+  200 per day overall, counted atomically in Postgres.
 - **Visitor IPs are never stored.** Rate-limit buckets are keyed by an HMAC of
-  the IP with a secret key, so stored values cannot be reversed by hashing every
+  the IP (for IPv6, its /64 network) with a secret key, so stored values cannot be reversed by hashing every
   IPv4 address.
 - **Logs** record path, status, timing and retrieval scores, never the question
   or the IP.

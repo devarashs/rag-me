@@ -1,22 +1,32 @@
+import contextlib
 import json
+import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
+import anyio
+import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
+from starlette.requests import ClientDisconnect
 
-from rag_me.answering import MAX_QUESTION_LENGTH, no_answer_message
+from rag_me.answering import MAX_QUESTION_LENGTH, AnswerStream, no_answer_message
 from rag_me.api import (
     MAX_RAW_QUESTION_LENGTH,
     AnsweringOptions,
     ApiDependencies,
     create_app,
+    create_production_app,
+    stream_answer_events,
 )
+from rag_me.generation import GeminiGenerator
 from rag_me.rate_limit import ALLOWED, RateLimitDecision
 from tests.fakes import FakeEmbedder
 from tests.test_answering import FakeGenerator, FakeSearcher, retrieved
+from tests.test_generation import FakeModels
 
 CONTACT_EMAIL = "me@example.test"
 NOW = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)
@@ -39,8 +49,12 @@ class FailingGenerator(FakeGenerator):
 
 
 class FailingEmbedder(FakeEmbedder):
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self._error = error
+
     def embed_query(self, question: str) -> list[float]:
-        raise genai_errors.ServerError(503, {"error": {"message": "overloaded"}})
+        raise self._error
 
 
 def make_client(
@@ -49,7 +63,6 @@ def make_client(
     generator=None,
     embedder=None,
     rate_limiter=None,
-    check_database=lambda: None,
     client_ip_header=None,
 ) -> TestClient:
     dependencies = ApiDependencies(
@@ -57,7 +70,6 @@ def make_client(
         generator=generator or FakeGenerator(),
         searcher=searcher or FakeSearcher([retrieved("a.md#go", 0.9), retrieved("b.md#ts", 0.8)]),
         rate_limiter=rate_limiter or FakeRateLimiter(),
-        check_database=check_database,
         answering=AnsweringOptions(top_k=5, min_similarity=0.62, contact_email=CONTACT_EMAIL),
         client_ip_header=client_ip_header,
         clock=lambda: NOW,
@@ -122,14 +134,39 @@ def test_ask_streams_sources_then_deltas_then_done() -> None:
         ),
         ("delta", {"text": "Arash "}),
         ("delta", {"text": "knows Go [1]."}),
-        ("done", {"grounded": True, "cited": [1]}),
+        (
+            "done",
+            {"grounded": True, "cited": [1], "passages": [{"number": 1, "text": "Body."}]},
+        ),
     ]
 
 
-def test_sources_never_include_section_bodies() -> None:
-    response = ask(make_client(searcher=FakeSearcher([retrieved("a.md#x", 0.9, "SECRET BODY")])))
+def test_only_cited_section_bodies_are_sent_and_only_at_the_end() -> None:
+    sources = [
+        retrieved("a.md#x", 0.9, "FIRST BODY"),
+        retrieved("b.md#y", 0.8, "UNCITED BODY"),
+        retrieved("c.md#z", 0.7, "THIRD BODY"),
+    ]
+    generator = FakeGenerator(["Go [3], TypeScript [1, 3]. Not a source [9]."])
 
-    assert "SECRET BODY" not in response.text
+    response = ask(make_client(searcher=FakeSearcher(sources), generator=generator))
+
+    *earlier_events, (name, done) = parse_sse(response.text)
+    assert name == "done"
+    assert done["passages"] == [
+        {"number": 3, "text": "THIRD BODY"},
+        {"number": 1, "text": "FIRST BODY"},
+    ]
+    assert "BODY" not in json.dumps(earlier_events)
+    assert "UNCITED BODY" not in response.text
+
+
+def test_failed_answer_sends_no_section_bodies() -> None:
+    searcher = FakeSearcher([retrieved("a.md#x", 0.9, "FIRST BODY")])
+
+    response = ask(make_client(searcher=searcher, generator=FailingGenerator()))
+
+    assert "FIRST BODY" not in response.text
 
 
 def test_off_topic_question_streams_the_fixed_refusal() -> None:
@@ -142,7 +179,7 @@ def test_off_topic_question_streams_the_fixed_refusal() -> None:
     assert parse_sse(response.text) == [
         ("sources", {"sources": []}),
         ("delta", {"text": no_answer_message(CONTACT_EMAIL)}),
-        ("done", {"grounded": False, "cited": []}),
+        ("done", {"grounded": False, "cited": [], "passages": []}),
     ]
     assert generator.calls == []
 
@@ -186,8 +223,8 @@ def test_non_json_body_is_a_422_problem() -> None:
     assert_problem(response, 422, "Invalid request")
 
 
-@pytest.mark.parametrize("question", ["   \n\t ", "x" * (MAX_QUESTION_LENGTH + 1)])
-def test_blank_or_too_long_question_is_rejected_before_rate_limiting(question: str) -> None:
+@pytest.mark.parametrize("question", ["   \n\t ", "x" * (MAX_QUESTION_LENGTH + 1), "Go\x00?"])
+def test_unusable_question_is_rejected_before_rate_limiting(question: str) -> None:
     rate_limiter = FakeRateLimiter()
 
     response = ask(make_client(rate_limiter=rate_limiter), question)
@@ -205,7 +242,11 @@ def test_get_is_not_allowed_on_ask() -> None:
 
 @pytest.mark.parametrize(
     ("scope", "detail_fragment"),
-    [("visitor", "wait a few minutes"), ("global", "daily question limit")],
+    [
+        ("visitor", "wait a few minutes"),
+        ("visitor_day", "You have reached today's question limit"),
+        ("global", "daily question limit"),
+    ],
 )
 def test_rate_limited_request_is_a_429_with_retry_after(scope: str, detail_fragment: str) -> None:
     generator = FakeGenerator()
@@ -248,11 +289,49 @@ def test_configured_proxy_header_supplies_the_client_ip(
     assert limiter.calls[0][0] == expected_ip
 
 
+def test_missing_proxy_header_is_logged_without_the_address(caplog) -> None:
+    client = make_client(client_ip_header="x-vercel-forwarded-for")
+
+    ask(client)
+
+    [warning] = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert "x-vercel-forwarded-for" in warning
+    assert "10.0.0.1" not in warning
+
+
+@pytest.mark.parametrize(("header", "warns"), [(None, True), ("x-vercel-forwarded-for", False)])
+def test_startup_warns_when_visitors_may_share_one_limit(
+    header: str | None, warns: bool, monkeypatch, tmp_path, caplog
+) -> None:
+    monkeypatch.chdir(tmp_path)  # no .env here
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("CLIENT_IP_HEADER", raising=False)
+    monkeypatch.setenv("GOOGLE_AI_API_KEY", "fake-key")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db.example.test/rag")
+    monkeypatch.setenv("RATE_LIMIT_HASH_KEY", "x" * 32)
+    if header:
+        monkeypatch.setenv("CLIENT_IP_HEADER", header)
+
+    create_production_app()  # opens no connection until its lifespan starts
+
+    assert any("CLIENT_IP_HEADER is not set" in r.message for r in caplog.records) is warns
+
+
 # --- dependency failures ----------------------------------------------------------
 
 
-def test_embedding_failure_before_streaming_is_a_503_problem() -> None:
-    response = ask(make_client(embedder=FailingEmbedder()))
+@pytest.mark.parametrize(
+    "error",
+    [
+        genai_errors.ServerError(503, {"error": {"message": "overloaded"}}),
+        httpx.ReadTimeout("overloaded"),
+        httpx.ConnectError("overloaded"),
+        httpx.RemoteProtocolError("overloaded"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+def test_embedding_failure_before_streaming_is_a_503_problem(error: Exception) -> None:
+    response = ask(make_client(embedder=FailingEmbedder(error)))
 
     body = assert_problem(response, 503, "Temporarily unavailable")
     assert "overloaded" not in body["detail"]
@@ -278,18 +357,141 @@ def test_generation_failure_mid_stream_ends_with_an_error_event() -> None:
     assert events[-1][1] == {"detail": "The answer could not be completed. Please try again."}
 
 
+def test_empty_model_answer_ends_with_an_error_event_not_done() -> None:
+    generator = GeminiGenerator(SimpleNamespace(models=FakeModels([])), "gemini-test")
+
+    events = parse_sse(ask(make_client(generator=generator)).text)
+
+    assert [name for name, _ in events] == ["sources", "error"]
+
+
+# --- request log ------------------------------------------------------------------
+
+
+def logged_answer(caplog, **client_options) -> dict:
+    with caplog.at_level(logging.INFO, logger="rag_me.api"):
+        ask(make_client(**client_options))
+    [record] = [r for r in caplog.records if r.levelno == logging.INFO]
+    return json.loads(record.message)
+
+
+def test_log_records_the_best_similarity_not_the_first_result(caplog) -> None:
+    searcher = FakeSearcher([retrieved("a.md#x", 0.7), retrieved("b.md#y", 0.9)])
+
+    record = logged_answer(caplog, searcher=searcher)
+
+    assert record["top_similarity"] == 0.9
+    assert record["outcome"] == "completed"
+
+
+def test_log_records_the_similarity_the_gate_refused(caplog) -> None:
+    record = logged_answer(caplog, searcher=FakeSearcher([retrieved("a.md#x", 0.3)]))
+
+    assert record["grounded"] is False
+    assert record["top_similarity"] == 0.3
+
+
+def test_log_tells_a_failed_stream_from_a_completed_one(caplog) -> None:
+    assert logged_answer(caplog, generator=FailingGenerator())["outcome"] == "failed"
+
+
+def test_abandoned_stream_is_logged_as_such() -> None:
+    answer = AnswerStream(
+        [], (text for text in ["one", "two"]), is_grounded=True, top_similarity=0.9
+    )
+    outcomes: list[str] = []
+    events = stream_answer_events(answer, on_finish=outcomes.append)
+    next(events)  # sources
+    next(events)  # first delta
+
+    events.close()  # what the server does when the visitor disconnects
+
+    assert outcomes == ["abandoned"]
+
+
+class EndlessGenerator(FakeGenerator):
+    """Streams until closed, and records that it was."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed = False
+
+    def stream(self, system_instruction: str, prompt: str) -> Iterator[str]:
+        try:
+            while True:
+                yield "more "
+        finally:
+            self.closed = True
+
+
+@pytest.mark.parametrize("asgi_spec_version", ["2.3", "2.4"])
+def test_disconnect_closes_the_answer_before_the_request_ends(
+    asgi_spec_version: str, caplog
+) -> None:
+    """Drives the app over raw ASGI, because TestClient cannot disconnect.
+
+    Servers report a disconnect through `receive` up to version 2.3 of the ASGI
+    spec, and by raising from `send` from 2.4.
+    """
+    generator = EndlessGenerator()
+    app = make_client(generator=generator).app
+    body = json.dumps({"question": "Does Arash know Go?"}).encode()
+    closed_at_the_end: list[bool] = []
+
+    async def request_then_disconnect() -> None:
+        disconnected = anyio.Event()
+        request_sent = False
+
+        async def receive() -> dict:
+            nonlocal request_sent
+            if not request_sent:
+                request_sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict) -> None:
+            if b"event: delta" in message.get("body", b""):
+                disconnected.set()
+                if asgi_spec_version == "2.4":
+                    raise OSError("client disconnected")
+                await anyio.sleep_forever()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": asgi_spec_version},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/ask",
+            "raw_path": b"/api/ask",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [(b"content-type", b"application/json")],
+            "client": ("10.0.0.1", 50000),
+            "server": ("testserver", 80),
+        }
+        with contextlib.suppress(ClientDisconnect):
+            await app(scope, receive, send)
+        closed_at_the_end.append(generator.closed)
+
+    with caplog.at_level(logging.INFO, logger="rag_me.api"):
+        anyio.run(request_then_disconnect)
+
+    assert closed_at_the_end == [True]
+    outcomes = [json.loads(r.message)["outcome"] for r in caplog.records if r.name == "rag_me.api"]
+    assert outcomes == ["abandoned"]
+
+
 # --- health -----------------------------------------------------------------------
 
 
-def test_health_is_ok_when_database_answers() -> None:
-    response = make_client().get("/api/health")
+def test_health_answers_without_touching_any_dependency() -> None:
+    limiter = FakeRateLimiter()
+
+    response = make_client(rate_limiter=limiter).get("/api/health")
+
+    assert limiter.calls == []
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-
-
-def test_health_is_503_when_database_is_down() -> None:
-    def broken_check() -> None:
-        raise psycopg.OperationalError("down")
-
-    assert_problem(make_client(check_database=broken_check).get("/api/health"), 503, "Unhealthy")

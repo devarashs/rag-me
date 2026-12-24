@@ -2,7 +2,7 @@
 
 ## sluice (Go, open source)
 
-sluice is Arash's open-source TCP tunnelling tool written in Go. It provides multiplexed reverse tunnels over TLS with certificate pinning, so many logical connections share one secured connection, and it exposes Prometheus metrics for monitoring throughput and connection health. sluice shows Arash's work on networking, concurrency in Go, and observability.
+sluice is Arash's open-source TCP tunnelling tool written in Go, a single binary with three modes: a plain port forwarder, an encrypted TLS hop between two hosts, and reverse tunnels that expose services behind NAT through a public host. The TLS hop and the reverse tunnels use certificate pinning, and a reverse tunnel multiplexes many connections over one TLS session. Every mode has connection and per-client rate limits, a graceful drain on shutdown, and Prometheus metrics for connections, bytes relayed and failures. sluice is pre-release software. sluice shows Arash's work on networking, concurrency in Go, and observability.
 
 Repository: https://github.com/devarashs/sluice
 
@@ -12,7 +12,7 @@ netforge is Arash's open-source network and security toolkit: a single Go binary
 
 Arash built netforge to understand network tooling at a low level rather than through a library. He assembled IPv4 and TCP headers byte by byte with their one's-complement checksums and sent raw SYN segments through a raw socket, implemented PBKDF2 key derivation on top of HMAC himself, and wrote a small command-tree CLI framework. The load-testing commands refuse to run without an explicit authorization flag and never spoof source addresses.
 
-netforge's releases are fully automated: every push to main runs CI (gofmt, go vet, race-enabled tests, build), and a green run computes the next semantic version from Conventional Commit messages and publishes cross-compiled binaries for Linux, macOS and Windows on amd64 and arm64, with checksums.
+netforge's releases are fully automated: every push to main runs CI (gofmt, go vet, race-enabled tests, build), and a green run computes the next semantic version from Conventional Commit messages and publishes cross-compiled binaries for Linux and macOS (amd64 and arm64) and Windows (amd64), with checksums.
 
 Repository: https://github.com/devarashs/netforge
 
@@ -24,9 +24,17 @@ Repository: https://github.com/devarashs/DirectPortForward-Go
 
 ## market-lens (Python and React, open source)
 
-market-lens is Arash's open-source real-time crypto market microstructure tool. It ingests live order-book data from 9 crypto exchanges using Python asyncio, normalises the different exchange formats into one consistent model, and shows the results in a React front end. Keeping 9 live feeds healthy means handling disconnects, rate limits and format changes from each exchange. market-lens shows Arash's work on real-time data pipelines, unreliable third-party APIs, and Python.
+market-lens is Arash's open-source real-time crypto market microstructure tool. It ingests live order books and trades from 9 crypto exchanges, plus forced liquidations where the exchange publishes them, using Python asyncio. It normalises the different exchange formats and contract units into one consistent model, records the history in SQLite, and shows the results in a React and TypeScript front end. Each feed has its own adapter that reconnects by itself, so one failing exchange does not take down the others. market-lens shows Arash's work on real-time data pipelines, unreliable third-party APIs, and Python.
 
 Repository: https://github.com/devarashs/market-lens
+
+## crypto-dono (TypeScript, open source)
+
+crypto-dono is Arash's open-source, self-hosted service for crypto donations on live streams. A viewer donates on the streamer's own page and pays through NOWPayments' hosted checkout, and the donation appears as an alert in OBS, optionally read aloud with the Piper text-to-speech engine. It also shows Twitch and Kick events such as follows and subscriptions in the same overlay, and has a paid soundboard, a donor leaderboard, message filtering and an admin page. It is built for one streamer per installation.
+
+Every payment webhook's HMAC-SHA512 signature is verified before it is trusted, and a payment is recorded only once however often the webhook is retried. Alerts reach OBS over Server-Sent Events, and alerts missed while OBS was closed are replayed. crypto-dono is built with TypeScript on Node.js 24, Fastify, Zod and SQLite, ships as a Docker image with Docker Compose, and has a Vitest suite that runs in CI.
+
+Repository: https://github.com/devarashs/crypto-dono
 
 ## Cubby Server (TypeScript, open source)
 
@@ -44,7 +52,7 @@ Repository: https://github.com/ZeroNode-Labs/cubby-drive-client
 
 ## EC-h-Louvain: hypergraph community detection (Python, research)
 
-EC-h-Louvain is Arash's open-source research project on community detection in hypergraphs. It is a hybrid pipeline: it embeds the hypergraph into a vector space (with Node2Vec, DeepWalk and hyper2vec), clusters the embeddings with k-means to get initial communities, and uses those clusters to initialise the h-Louvain algorithm instead of starting from a random partition. The pipeline is evaluated against standalone EC-Louvain, h-Louvain and plain Louvain on hypergraph modularity and convergence time, using the Coauth-DBLP co-authorship dataset. The comparison is reproducible from the code in the repository; the final results write-up is not yet published.
+EC-h-Louvain is Arash's open-source research project on community detection in hypergraphs. It embeds the hypergraph into a vector space (with Node2Vec, DeepWalk and hyper2vec), clusters the embeddings with k-means, and uses those clusters as the starting communities for the Louvain algorithm on a graph built from the hypergraph. Plain Louvain and h-Louvain, which works on the hypergraph directly, are run separately for comparison. Starting h-Louvain itself from the clusters is the idea behind the project's name, but it is not implemented. The results in the repository are preliminary, so they do not yet show whether the approach improves community detection.
 
 Repository: https://github.com/devarashs/EC-h-Louvain
 

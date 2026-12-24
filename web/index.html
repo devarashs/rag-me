@@ -74,7 +74,7 @@
           <h2 id="welcome-heading">Ask anything about Arash's work</h2>
           <p class="welcome-text">
             Answers come only from Arash's own notes on his experience, projects and skills, and
-            every claim links to its source.
+            citations open the passage they came from.
           </p>
           <ul class="suggestion-grid">
             <li>
@@ -129,6 +129,12 @@
         <p id="hint" class="hint" aria-live="polite">
           Enter to send · Shift+Enter for a new line
         </p>
+        <p class="privacy-note">
+          Questions go to Google's Gemini API (free tier). Google may use them and the answers to
+          improve its products, and human reviewers may read them. Please leave out private
+          details.
+          <a href="https://github.com/devarashs/rag-me#what-happens-to-your-question" target="_blank" rel="noopener">Privacy</a>
+        </p>
         <footer class="footer">
           Prefer a person? <a href="mailto:me@devarash.icu">me@devarash.icu</a>
           <span aria-hidden="true">·</span>
@@ -140,6 +146,24 @@
         </footer>
       </div>
     </div>
+
+    <!-- Opened from a citation. A modal <dialog> gives Escape to close, keeps focus inside
+         and hides the rest of the page from screen readers. -->
+    <dialog id="passage-dialog" class="passage" aria-labelledby="passage-title">
+      <div class="passage-content">
+        <header class="passage-header">
+          <div>
+            <h2 id="passage-title" class="passage-title"></h2>
+            <p id="passage-document" class="source-document"></p>
+          </div>
+          <button id="passage-close" type="button" class="passage-close" aria-label="Close passage">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </header>
+        <!-- Focusable so that a long passage can be scrolled with the keyboard. -->
+        <div id="passage-text" class="passage-text" role="region" aria-label="Passage" tabindex="0" autofocus></div>
+      </div>
+    </dialog>
 
     <template id="exchange-template">
       <li class="exchange">
